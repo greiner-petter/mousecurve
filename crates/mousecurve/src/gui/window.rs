@@ -2,27 +2,30 @@ use super::curve_page::CurvePage;
 use super::desktop::{self, Desktop};
 use super::devices_page::DevicesPage;
 use super::document::Document;
-use super::runtime::{on_runtime, spawn_on_runtime};
+use super::runtime::spawn_on_runtime;
+use crate::engine;
 use adw::prelude::*;
 use futures_util::StreamExt;
 use gtk::{gio, glib};
 use mousecurve_dbus::{DeviceInfo, EngineProxy};
 use mousecurve_profile::{Settings, rawaccel};
 use std::cell::RefCell;
-use std::os::unix::fs::MetadataExt;
+use std::path::PathBuf;
 use std::rc::{Rc, Weak};
 use tokio::sync::mpsc;
 
 pub struct Window {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
-    banner: adw::Banner,
+    desktop_banner: adw::Banner,
+    engine_banner: adw::Banner,
     apply_button: gtk::Button,
     revert_button: gtk::Button,
     document: Rc<RefCell<Document>>,
     curve_page: Rc<CurvePage>,
     devices_page: Rc<DevicesPage>,
-    engine: EngineProxy<'static>,
+    settings_path: PathBuf,
+    settings_monitor: RefCell<Option<gio::FileMonitor>>,
     profile_names: RefCell<Vec<String>>,
     desktop: Desktop,
 }
@@ -30,7 +33,7 @@ pub struct Window {
 enum Event {
     Speed(f64),
     Devices(Vec<DeviceInfo>),
-    SettingsChanged,
+    EngineUnreachable(String),
 }
 
 fn changed_callback(weak: &Weak<Window>) -> Rc<dyn Fn()> {
@@ -43,14 +46,9 @@ fn changed_callback(weak: &Weak<Window>) -> Rc<dyn Fn()> {
 }
 
 impl Window {
-    pub fn new(
-        application: &adw::Application,
-        engine: EngineProxy<'static>,
-        version: u64,
-        settings: Settings,
-    ) -> Rc<Self> {
+    pub fn new(application: &adw::Application, settings_path: PathBuf, settings: Settings) -> Rc<Self> {
         let profile_names = RefCell::new(settings.profiles.iter().map(|p| p.name.clone()).collect());
-        let document = Rc::new(RefCell::new(Document::new(version, settings)));
+        let document = Rc::new(RefCell::new(Document::new(settings)));
         let window = Rc::new_cyclic(|weak: &Weak<Window>| {
             let curve_page = CurvePage::new(Rc::clone(&document), changed_callback(weak));
             let devices_page = DevicesPage::new(Rc::clone(&document), changed_callback(weak));
@@ -62,22 +60,25 @@ impl Window {
                     .default_height(860)
                     .build(),
                 toasts: adw::ToastOverlay::new(),
-                banner: adw::Banner::builder()
+                desktop_banner: adw::Banner::builder()
                     .title("Your desktop accelerates the mouse as well")
                     .button_label("Make it flat")
                     .build(),
+                engine_banner: adw::Banner::builder().title("The mousecurve engine is not running").build(),
                 apply_button: gtk::Button::builder().label("Apply").css_classes(["suggested-action"]).build(),
                 revert_button: gtk::Button::builder().label("Revert").build(),
                 profile_names,
                 document,
                 curve_page,
                 devices_page,
-                engine,
+                settings_path,
+                settings_monitor: RefCell::new(None),
                 desktop: desktop::detect(),
             }
         });
         window.build(application);
         window.listen();
+        window.watch_settings_file();
         window.document_changed();
         window
     }
@@ -106,7 +107,8 @@ impl Window {
         header.pack_end(&gtk::MenuButton::builder().icon_name("open-menu-symbolic").menu_model(&menu).build());
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
-        toolbar.add_top_bar(&self.banner);
+        toolbar.add_top_bar(&self.engine_banner);
+        toolbar.add_top_bar(&self.desktop_banner);
         toolbar.set_content(Some(&stack));
         self.toasts.set_child(Some(&toolbar));
         self.window.set_content(Some(&self.toasts));
@@ -125,7 +127,7 @@ impl Window {
             }
         });
         let weak = Rc::downgrade(self);
-        self.banner.connect_button_clicked(move |_| {
+        self.desktop_banner.connect_button_clicked(move |_| {
             if let Some(window) = weak.upgrade() {
                 glib::spawn_future_local(async move { window.make_desktop_flat().await });
             }
@@ -167,8 +169,7 @@ impl Window {
 
     fn listen(self: &Rc<Self>) {
         let (sender, mut receiver) = mpsc::unbounded_channel();
-        let engine = self.engine.clone();
-        spawn_on_runtime(forward_events(engine, sender));
+        spawn_on_runtime(forward_events(sender));
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
             while let Some(event) = receiver.recv().await {
@@ -179,7 +180,10 @@ impl Window {
                         window.devices_page.set_devices(devices);
                         window.check_desktop().await;
                     }
-                    Event::SettingsChanged => window.reload_from_engine().await,
+                    Event::EngineUnreachable(reason) => {
+                        window.engine_banner.set_title(&format!("The mousecurve engine is not running: {reason}"));
+                        window.engine_banner.set_revealed(true);
+                    }
                 }
             }
         });
@@ -208,19 +212,14 @@ impl Window {
     }
 
     async fn apply(self: Rc<Self>) {
-        let (version, settings) = {
-            let document = self.document.borrow();
-            (document.version, document.settings.clone())
-        };
+        let settings = self.document.borrow().settings.clone();
         if let Err(error) = settings.validate() {
             self.toast(&error.to_string());
             return;
         }
-        let engine = self.engine.clone();
-        let document = settings.to_toml();
-        match on_runtime(async move { Ok(engine.set_settings(version, &document).await?) }).await {
-            Ok(version) => {
-                self.document.borrow_mut().load(version, settings);
+        match settings.save(&self.settings_path) {
+            Ok(()) => {
+                self.document.borrow_mut().load(settings);
                 self.document_changed();
                 self.toast("Applied");
             }
@@ -228,26 +227,41 @@ impl Window {
         }
     }
 
-    async fn reload_from_engine(self: Rc<Self>) {
+    fn watch_settings_file(self: &Rc<Self>) {
+        let file = gio::File::for_path(&self.settings_path);
+        let monitor = match file.monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE) {
+            Ok(monitor) => monitor,
+            Err(error) => {
+                self.toast(&format!("Changes made elsewhere will not show up: {error}"));
+                return;
+            }
+        };
+        let weak = Rc::downgrade(self);
+        monitor.connect_changed(move |_, _, _, _| {
+            if let Some(window) = weak.upgrade() {
+                window.reload_from_file();
+            }
+        });
+        *self.settings_monitor.borrow_mut() = Some(monitor);
+    }
+
+    fn reload_from_file(&self) {
         if self.document.borrow().is_dirty() {
             return;
         }
-        let engine = self.engine.clone();
-        match on_runtime(async move { Ok(engine.get_settings().await?) })
-            .await
-            .and_then(|(version, document)| Ok((version, Settings::parse(&document)?)))
-        {
-            Ok((version, settings)) => {
-                self.document.borrow_mut().load(version, settings);
+        match Settings::load(&self.settings_path) {
+            Ok(settings) if settings != self.document.borrow().saved => {
+                self.document.borrow_mut().load(settings);
                 self.reload_pages();
             }
-            Err(error) => self.toast(&format!("Could not reload: {error}")),
+            Ok(_) => {}
+            Err(error) => self.toast(&error.to_string()),
         }
     }
 
     async fn check_desktop(&self) {
         let accelerates = desktop::accelerates(self.desktop, &self.devices_page.devices()).await;
-        self.banner.set_revealed(accelerates);
+        self.desktop_banner.set_revealed(accelerates);
     }
 
     async fn make_desktop_flat(self: Rc<Self>) {
@@ -303,34 +317,26 @@ impl Window {
     }
 }
 
-async fn forward_events(engine: EngineProxy<'static>, sender: mpsc::UnboundedSender<Event>) {
-    let Ok(uid) = current_uid() else { return };
-    let (Ok(mut speed), Ok(mut devices), Ok(mut settings)) = (
-        engine.receive_speed_sample().await,
-        engine.receive_devices_changed().await,
-        engine.receive_settings_changed().await,
-    ) else {
-        return;
-    };
-    let _ = engine.watch_speed().await;
-    if let Ok(list) = engine.list_devices().await {
-        let _ = sender.send(Event::Devices(list));
+async fn forward_events(sender: mpsc::UnboundedSender<Event>) {
+    if let Err(error) = relay_engine_events(&sender).await {
+        let _ = sender.send(Event::EngineUnreachable(error.to_string()));
     }
+}
+
+async fn relay_engine_events(sender: &mpsc::UnboundedSender<Event>) -> anyhow::Result<()> {
+    let engine: EngineProxy<'static> = engine::connect().await?;
+    let mut speed = engine.receive_speed_sample().await?;
+    let mut devices = engine.receive_devices_changed().await?;
+    sender.send(Event::Devices(engine.list_devices().await?))?;
+    engine.watch_speed().await?;
     loop {
         let event = tokio::select! {
             Some(sample) = speed.next() => sample.args().ok().map(|args| Event::Speed(args.input_speed)),
             Some(_) = devices.next() => engine.list_devices().await.ok().map(Event::Devices),
-            Some(change) = settings.next() => change.args().ok().filter(|args| args.uid == uid).map(|_| Event::SettingsChanged),
-            else => return,
+            else => return Ok(()),
         };
-        if let Some(event) = event
-            && sender.send(event).is_err()
-        {
-            return;
+        if let Some(event) = event {
+            sender.send(event)?;
         }
     }
-}
-
-fn current_uid() -> anyhow::Result<u32> {
-    Ok(std::fs::metadata("/proc/self")?.uid())
 }

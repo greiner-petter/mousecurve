@@ -1,43 +1,16 @@
 [Unit]
 Description=mousecurve pointer acceleration engine
-After=systemd-udevd.service dbus.service systemd-logind.service
+Documentation=https://github.com/greiner-petter/mousecurve
 
 [Service]
 Type=dbus
 BusName=net.greinerpetter.mousecurve
 ExecStart=/usr/bin/mousecurved
-User=mousecurve
-Group=mousecurve
-StateDirectory=mousecurve
-StateDirectoryMode=0700
-UMask=0077
 Restart=on-failure
-CPUSchedulingPolicy=fifo
-CPUSchedulingPriority=40
-DevicePolicy=closed
-DeviceAllow=char-input rw
-DeviceAllow=/dev/uinput rw
-CapabilityBoundingSet=
-AmbientCapabilities=
 NoNewPrivileges=yes
-ProtectSystem=strict
-ProtectHome=yes
-PrivateTmp=yes
-ProtectKernelTunables=yes
-ProtectKernelModules=yes
-ProtectKernelLogs=yes
-ProtectControlGroups=yes
-ProtectClock=yes
-ProtectHostname=yes
-ProtectProc=invisible
-RestrictAddressFamilies=AF_UNIX AF_NETLINK
-IPAddressDeny=any
-RestrictNamespaces=yes
-RestrictSUIDSGID=yes
 LockPersonality=yes
-MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
 SystemCallArchitectures=native
-SystemCallFilter=@system-service
 
 [Install]
-WantedBy=multi-user.target
+WantedBy=default.target

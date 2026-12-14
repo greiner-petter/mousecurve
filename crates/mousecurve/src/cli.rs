@@ -2,8 +2,7 @@ use crate::engine;
 use anyhow::Context;
 use clap::{Subcommand, ValueEnum};
 use mousecurve_core::{Axis, sample_curve};
-use mousecurve_dbus::EngineProxy;
-use mousecurve_profile::{Settings, rawaccel};
+use mousecurve_profile::{Settings, rawaccel, settings_path};
 use std::path::PathBuf;
 
 #[derive(Subcommand)]
@@ -11,16 +10,9 @@ pub enum Command {
     #[command(about = "List the mice the engine sees")]
     Devices,
     #[command(about = "Print your settings")]
-    Show {
-        #[arg(long, help = "Use the login screen settings instead of yours")]
-        login_screen: bool,
-    },
+    Show,
     #[command(about = "Replace your settings with a settings file")]
-    Apply {
-        file: PathBuf,
-        #[arg(long, help = "Change the login screen settings instead of yours")]
-        login_screen: bool,
-    },
+    Apply { file: PathBuf },
     #[command(about = "Replace your settings with a Raw Accel settings.json")]
     ImportRawaccel { file: PathBuf },
     #[command(about = "Write your settings as a Raw Accel settings.json")]
@@ -54,71 +46,29 @@ impl From<AxisChoice> for Axis {
 }
 
 pub fn run(command: Command) -> anyhow::Result<()> {
-    tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(execute(command))
-}
-
-async fn fetch(engine: &EngineProxy<'_>, login_screen: bool) -> anyhow::Result<(u64, Settings)> {
-    let (version, document) =
-        if login_screen { engine.get_default_settings().await? } else { engine.get_settings().await? };
-    Ok((version, Settings::parse(&document)?))
-}
-
-async fn store(engine: &EngineProxy<'_>, settings: &Settings, login_screen: bool) -> anyhow::Result<u64> {
-    let document = settings.to_toml();
-    let (version, _) = fetch(engine, login_screen).await?;
-    Ok(if login_screen {
-        engine.set_default_settings(version, &document).await?
-    } else {
-        engine.set_settings(version, &document).await?
-    })
-}
-
-fn write_output(file: Option<PathBuf>, text: &str) -> anyhow::Result<()> {
-    match file {
-        Some(path) => std::fs::write(&path, text).with_context(|| format!("writing {}", path.display())),
-        None => {
-            println!("{text}");
-            Ok(())
-        }
-    }
-}
-
-fn read_input(file: &PathBuf) -> anyhow::Result<String> {
-    std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))
-}
-
-async fn execute(command: Command) -> anyhow::Result<()> {
-    let engine = engine::connect().await?;
+    let path = settings_path()?;
     match command {
         Command::Devices => {
-            for device in engine.list_devices().await? {
-                let state = if device.grabbed { "active" } else { "passthrough" };
-                println!(
-                    "{:<10} {:04x}:{:04x}  {:<12} {}",
-                    device.id, device.vendor, device.product, state, device.name
-                );
-            }
+            tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(list_devices())?;
         }
-        Command::Show { login_screen } => {
-            let (version, settings) = fetch(&engine, login_screen).await?;
-            println!("# version {version}\n{}", settings.to_toml());
+        Command::Show => {
+            println!("# {}\n{}", path.display(), Settings::load(&path)?.to_toml());
         }
-        Command::Apply { file, login_screen } => {
+        Command::Apply { file } => {
             let settings = Settings::parse(&read_input(&file)?)?;
-            let version = store(&engine, &settings, login_screen).await?;
-            println!("applied version {version}");
+            settings.save(&path)?;
+            println!("saved to {}", path.display());
         }
         Command::ImportRawaccel { file } => {
             let settings = rawaccel::import(&read_input(&file)?)?;
-            let version = store(&engine, &settings, false).await?;
-            println!("imported {} profiles as version {version}", settings.profiles.len());
+            settings.save(&path)?;
+            println!("imported {} profiles into {}", settings.profiles.len(), path.display());
         }
         Command::ExportRawaccel { file } => {
-            let (_, settings) = fetch(&engine, false).await?;
-            write_output(file, &rawaccel::export(&settings))?;
+            write_output(file, &rawaccel::export(&Settings::load(&path)?))?;
         }
         Command::Curve { profile, axis, max_speed, steps } => {
-            let (_, settings) = fetch(&engine, false).await?;
+            let settings = Settings::load(&path)?;
             let chosen = match &profile {
                 Some(name) => settings.profile(name).with_context(|| format!("no profile named {name}"))?,
                 None => settings.profiles.first().context("no profiles")?,
@@ -134,4 +84,34 @@ async fn execute(command: Command) -> anyhow::Result<()> {
         }
     }
     Ok(())
+}
+
+async fn list_devices() -> anyhow::Result<()> {
+    let engine = engine::connect().await?;
+    let problem = engine.settings_problem().await?;
+    if !problem.is_empty() {
+        eprintln!("the engine is ignoring your settings file: {problem}");
+    }
+    if !engine.active().await? {
+        eprintln!("the engine is paused because another user is at the screen");
+    }
+    for device in engine.list_devices().await? {
+        let state = if device.grabbed { "accelerated" } else { "untouched" };
+        println!("{:<10} {:04x}:{:04x}  {:<12} {}", device.id, device.vendor, device.product, state, device.name);
+    }
+    Ok(())
+}
+
+fn write_output(file: Option<PathBuf>, text: &str) -> anyhow::Result<()> {
+    match file {
+        Some(path) => std::fs::write(&path, text).with_context(|| format!("writing {}", path.display())),
+        None => {
+            println!("{text}");
+            Ok(())
+        }
+    }
+}
+
+fn read_input(file: &PathBuf) -> anyhow::Result<String> {
+    std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))
 }

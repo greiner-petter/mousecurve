@@ -3,7 +3,6 @@ use mousecurve_dbus::DeviceInfo;
 use mousecurve_profile::{DeviceConfig, DeviceIdentity, DeviceMatch, DeviceRule, Settings};
 
 pub struct Document {
-    pub version: u64,
     pub saved: Settings,
     pub settings: Settings,
     pub profile: usize,
@@ -15,12 +14,11 @@ pub fn identity_of(device: &DeviceInfo) -> DeviceIdentity {
 }
 
 impl Document {
-    pub fn new(version: u64, settings: Settings) -> Self {
-        Self { version, saved: settings.clone(), settings, profile: 0, axis: Axis::X }
+    pub fn new(settings: Settings) -> Self {
+        Self { saved: settings.clone(), settings, profile: 0, axis: Axis::X }
     }
 
-    pub fn load(&mut self, version: u64, settings: Settings) {
-        self.version = version;
+    pub fn load(&mut self, settings: Settings) {
         self.saved = settings.clone();
         self.settings = settings;
         self.profile = self.profile.min(self.settings.profiles.len().saturating_sub(1));

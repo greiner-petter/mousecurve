@@ -1,6 +1,7 @@
 mod discovery;
 mod mouse;
 mod poller;
+mod settings_watcher;
 mod twin;
 
 use discovery::{Change, Monitor};
@@ -10,10 +11,11 @@ use mousecurve_core::Motion;
 use mousecurve_dbus::DeviceInfo;
 use mousecurve_profile::Settings;
 use poller::{Poller, Waker};
+use settings_watcher::SettingsWatcher;
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::AsRawFd;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -28,7 +30,7 @@ pub struct SpeedSample {
 }
 
 enum Command {
-    Apply(Arc<Settings>),
+    SetActive(bool),
     Stop,
 }
 
@@ -39,21 +41,24 @@ pub struct InputHandle {
     pub devices: watch::Receiver<Vec<DeviceInfo>>,
     pub speed: watch::Receiver<Option<SpeedSample>>,
     pub speed_wanted: Arc<AtomicBool>,
+    pub settings_problem: watch::Receiver<String>,
 }
 
 impl InputHandle {
-    pub fn spawn(settings: Settings) -> io::Result<Self> {
+    pub fn spawn(settings_path: PathBuf) -> io::Result<Self> {
         let (commands, receiver) = channel();
         let waker = Arc::new(Waker::new()?);
         let (devices_sender, devices) = watch::channel(Vec::new());
         let (speed_sender, speed) = watch::channel(None);
+        let (problem_sender, settings_problem) = watch::channel(String::new());
         let speed_wanted = Arc::new(AtomicBool::new(false));
         let (started_sender, started) = channel();
         let thread_waker = Arc::clone(&waker);
         let thread_speed_wanted = Arc::clone(&speed_wanted);
         let thread = std::thread::Builder::new().name("input".into()).spawn(move || {
-            let setup = Poller::new().and_then(|poller| Ok((poller, Monitor::new()?)));
-            let (poller, monitor) = match setup {
+            let setup =
+                Poller::new().and_then(|poller| Ok((poller, Monitor::new()?, SettingsWatcher::new(&settings_path)?)));
+            let (poller, monitor, watcher) = match setup {
                 Ok(parts) => {
                     let _ = started_sender.send(Ok(()));
                     parts
@@ -66,9 +71,12 @@ impl InputHandle {
             let mut input = Input {
                 poller,
                 monitor,
+                watcher,
                 waker: thread_waker,
                 commands: receiver,
-                settings: Arc::new(settings),
+                settings: Settings::default(),
+                active: true,
+                settings_problem: problem_sender,
                 mice: HashMap::new(),
                 next_token: FIRST_MOUSE_TOKEN,
                 devices: devices_sender,
@@ -80,11 +88,11 @@ impl InputHandle {
             }
         })?;
         started.recv().map_err(io::Error::other)??;
-        Ok(Self { commands, waker, thread: Some(thread), devices, speed, speed_wanted })
+        Ok(Self { commands, waker, thread: Some(thread), devices, speed, speed_wanted, settings_problem })
     }
 
-    pub fn apply(&self, settings: Settings) {
-        self.send(Command::Apply(Arc::new(settings)));
+    pub fn set_active(&self, active: bool) {
+        self.send(Command::SetActive(active));
     }
 
     fn send(&self, command: Command) {
@@ -107,14 +115,18 @@ impl Drop for InputHandle {
 
 const MONITOR_TOKEN: u64 = 0;
 const WAKER_TOKEN: u64 = 1;
-const FIRST_MOUSE_TOKEN: u64 = 2;
+const SETTINGS_TOKEN: u64 = 2;
+const FIRST_MOUSE_TOKEN: u64 = 3;
 
 struct Input {
     poller: Poller,
     monitor: Monitor,
+    watcher: SettingsWatcher,
     waker: Arc<Waker>,
     commands: Receiver<Command>,
-    settings: Arc<Settings>,
+    settings: Settings,
+    active: bool,
+    settings_problem: watch::Sender<String>,
     mice: HashMap<u64, Box<Mouse>>,
     next_token: u64,
     devices: watch::Sender<Vec<DeviceInfo>>,
@@ -126,6 +138,8 @@ impl Input {
     fn run(&mut self) -> io::Result<()> {
         self.poller.add(self.monitor.as_raw_fd(), MONITOR_TOKEN)?;
         self.poller.add(self.waker.as_raw_fd(), WAKER_TOKEN)?;
+        self.poller.add(self.watcher.as_raw_fd(), SETTINGS_TOKEN)?;
+        self.reload_settings();
         for node in discovery::present_mice()? {
             self.add(&node);
         }
@@ -136,6 +150,10 @@ impl Input {
             for &token in &ready {
                 match token {
                     MONITOR_TOKEN => self.handle_changes(),
+                    SETTINGS_TOKEN => {
+                        self.watcher.drain();
+                        self.reload_settings();
+                    }
                     WAKER_TOKEN => {
                         if !self.handle_commands() {
                             return Ok(());
@@ -161,15 +179,12 @@ impl Input {
         self.waker.reset();
         while let Ok(command) = self.commands.try_recv() {
             match command {
-                Command::Apply(settings) => {
-                    self.settings = settings;
-                    for mouse in self.mice.values_mut() {
-                        if let Err(error) = mouse.configure(&self.settings) {
-                            warn!("could not configure {}: {error}", mouse.node().display());
-                        }
-                    }
-                    self.publish_devices();
+                Command::SetActive(active) if active != self.active => {
+                    info!("{}", if active { "taking over the mice" } else { "releasing the mice" });
+                    self.active = active;
+                    self.configure_all();
                 }
+                Command::SetActive(_) => {}
                 Command::Stop => return false,
             }
         }
@@ -214,11 +229,48 @@ impl Input {
             warn!("could not watch {}: {error}", node.display());
             return;
         }
-        if let Err(error) = mouse.configure(&self.settings) {
-            warn!("could not configure {}: {error}", node.display());
-        }
+        self.configure(&mut mouse);
         info!("added {} ({})", node.display(), mouse.info().name);
         self.mice.insert(token, mouse);
+    }
+
+    fn reload_settings(&mut self) {
+        let problem = match self.watcher.load() {
+            Ok(settings) => {
+                if settings != self.settings {
+                    info!("loaded {}", self.watcher.path().display());
+                    self.settings = settings;
+                    self.configure_all();
+                }
+                String::new()
+            }
+            Err(error) => {
+                warn!("keeping the previous settings: {error}");
+                error.to_string()
+            }
+        };
+        self.settings_problem.send_if_modified(|current| {
+            let changed = *current != problem;
+            *current = problem;
+            changed
+        });
+    }
+
+    fn configure(&self, mouse: &mut Mouse) {
+        if !self.active {
+            mouse.release();
+        } else if let Err(error) = mouse.configure(&self.settings) {
+            warn!("could not configure {}: {error}", mouse.node().display());
+        }
+    }
+
+    fn configure_all(&mut self) {
+        let mut mice = std::mem::take(&mut self.mice);
+        for mouse in mice.values_mut() {
+            self.configure(mouse);
+        }
+        self.mice = mice;
+        self.publish_devices();
     }
 
     fn remove_node(&mut self, node: &Path) {

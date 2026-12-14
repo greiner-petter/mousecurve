@@ -1,3 +1,4 @@
+use super::autostart;
 use super::document::{Document, identity_of};
 use super::rows::{combo_row, group, icon_button, spin_row, switch_row};
 use adw::prelude::*;
@@ -23,6 +24,16 @@ const FIRST_PROFILE_LABEL: &str = "First profile";
 impl DevicesPage {
     pub fn new(document: Rc<RefCell<Document>>, changed: Changed) -> Rc<Self> {
         let page = adw::PreferencesPage::new();
+        let engine = group("Engine");
+        let autostart_row = switch_row("Start at login", "Run the engine whenever you log in");
+        autostart_row.set_active(autostart::is_enabled());
+        autostart_row.connect_active_notify(|row| {
+            if !autostart::set_enabled(row.is_active()) {
+                row.set_active(autostart::is_enabled());
+            }
+        });
+        engine.add(&autostart_row);
+        page.add(&engine);
         let connected = group("Connected mice");
         connected.set_description(Some("Each mouse can use its own profile and timing"));
         let others = group("Other mice");

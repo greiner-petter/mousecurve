@@ -81,3 +81,17 @@ fn invalid_curves_are_rejected_on_parse() {
 fn newer_formats_are_rejected() {
     assert!(matches!(Settings::parse("format = 99"), Err(SettingsError::UnsupportedFormat(99))));
 }
+
+#[test]
+fn settings_round_trip_through_a_file() {
+    let directory = std::env::temp_dir().join(format!("mousecurve-file-{}", std::process::id()));
+    let path = directory.join("settings.toml");
+    assert_eq!(Settings::load(&path).expect("missing file loads defaults"), Settings::default());
+    let mut settings = Settings::default();
+    settings.profiles[0].output_dpi = 1600.0;
+    settings.save(&path).expect("saves");
+    assert_eq!(Settings::load(&path).expect("loads"), settings);
+    std::fs::write(&path, "profiles = 3").expect("writes");
+    assert!(Settings::load(&path).is_err());
+    std::fs::remove_dir_all(directory).ok();
+}

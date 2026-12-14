@@ -1,5 +1,4 @@
 [D-BUS Service]
 Name=net.greinerpetter.mousecurve
-Exec=/bin/false
-User=mousecurve
+Exec=/usr/bin/mousecurved
 SystemdService=mousecurved.service

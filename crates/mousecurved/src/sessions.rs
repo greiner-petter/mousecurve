@@ -15,26 +15,13 @@ pub trait Seat {
 pub trait Session {
     #[zbus(property)]
     fn user(&self) -> zbus::Result<(u32, OwnedObjectPath)>;
-
-    #[zbus(property)]
-    fn class(&self) -> zbus::Result<String>;
-}
-
-const USER_CLASSES: [&str; 2] = ["user", "user-early"];
-
-pub async fn user_of_session(connection: &zbus::Connection, session: OwnedObjectPath) -> Option<u32> {
-    if session.as_str() == "/" {
-        return None;
-    }
-    let proxy = SessionProxy::builder(connection).path(session).build().await.ok()?;
-    let class = proxy.class().await.ok()?;
-    if !USER_CLASSES.contains(&class.as_str()) {
-        return None;
-    }
-    proxy.user().await.ok().map(|(uid, _)| uid)
 }
 
 pub async fn active_user(seat: &SeatProxy<'_>) -> Option<u32> {
     let (_, session) = seat.active_session().await.ok()?;
-    user_of_session(seat.inner().connection(), session).await
+    if session.as_str() == "/" {
+        return None;
+    }
+    let proxy = SessionProxy::builder(seat.inner().connection()).path(session).build().await.ok()?;
+    proxy.user().await.ok().map(|(uid, _)| uid)
 }
