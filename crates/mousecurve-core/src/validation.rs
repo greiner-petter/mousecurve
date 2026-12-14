@@ -175,9 +175,7 @@ pub fn validate_profile(profile: &Profile) -> Result<(), Vec<ValidationError>> {
     }
     for &axis in profile.curve_axes() {
         errors.extend(
-            curve_problems(profile.args(axis))
-                .into_iter()
-                .map(|problem| ValidationError::Curve { axis, problem }),
+            curve_problems(profile.args(axis)).into_iter().map(|problem| ValidationError::Curve { axis, problem }),
         );
     }
     let mut check = |failed: bool, error| {
@@ -197,10 +195,7 @@ pub fn validate_profile(profile: &Profile) -> Result<(), Vec<ValidationError>> {
     );
     check(profile.lr_ratio <= 0.0 || profile.ud_ratio <= 0.0, ValidationError::DirectionalRatioNotPositive);
     check(profile.speed.lp_norm <= 0.0, ValidationError::LpNormNotPositive);
-    check(
-        profile.range_weights.x < 0.0 || profile.range_weights.y < 0.0,
-        ValidationError::RangeWeightsNegative,
-    );
+    check(profile.range_weights.x < 0.0 || profile.range_weights.y < 0.0, ValidationError::RangeWeightsNegative);
     if errors.is_empty() { Ok(()) } else { Err(errors) }
 }
 

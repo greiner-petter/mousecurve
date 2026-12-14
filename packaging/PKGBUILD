@@ -1,0 +1,46 @@
+pkgname=mousecurve
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Userspace mouse acceleration with Raw Accel compatible curves'
+arch=('x86_64' 'aarch64')
+url='https://github.com/greiner-petter/mousecurve'
+license=('MIT')
+depends=('gtk4' 'libadwaita' 'systemd-libs' 'acl' 'polkit' 'dbus')
+makedepends=('cargo')
+install=mousecurve.install
+source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen --release
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  install -Dm755 target/release/mousecurved "$pkgdir/usr/bin/mousecurved"
+  install -Dm755 target/release/mousecurve "$pkgdir/usr/bin/mousecurve"
+  install -Dm644 packaging/60-mousecurve.rules "$pkgdir/usr/lib/udev/rules.d/60-mousecurve.rules"
+  install -Dm644 packaging/mousecurve.sysusers "$pkgdir/usr/lib/sysusers.d/mousecurve.conf"
+  install -Dm644 packaging/mousecurve-modules.conf "$pkgdir/usr/lib/modules-load.d/mousecurve.conf"
+  install -Dm644 packaging/mousecurved.service "$pkgdir/usr/lib/systemd/system/mousecurved.service"
+  install -Dm644 packaging/net.greinerpetter.mousecurve.conf "$pkgdir/usr/share/dbus-1/system.d/net.greinerpetter.mousecurve.conf"
+  install -Dm644 packaging/net.greinerpetter.mousecurve.service "$pkgdir/usr/share/dbus-1/system-services/net.greinerpetter.mousecurve.service"
+  install -Dm644 packaging/net.greinerpetter.mousecurve.policy "$pkgdir/usr/share/polkit-1/actions/net.greinerpetter.mousecurve.policy"
+  install -Dm644 packaging/net.greinerpetter.mousecurve.desktop "$pkgdir/usr/share/applications/net.greinerpetter.mousecurve.desktop"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

@@ -28,7 +28,7 @@ libc = "0.2"
 log = "0.4"
 env_logger = "0.11"
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
-adw = { package = "libadwaita", version = "0.9", features = ["v1_6"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
 clap = { version = "4", features = ["derive"] }
 
 [workspace.lints.rust]

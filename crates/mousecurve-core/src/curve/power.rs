@@ -29,11 +29,7 @@ impl PowerShape {
     }
 
     fn base(&self, x: f64) -> f64 {
-        if x <= self.offset.x {
-            self.offset.y
-        } else {
-            (self.scale * x).powf(self.exponent) + self.constant / x
-        }
+        if x <= self.offset.x { self.offset.y } else { (self.scale * x).powf(self.exponent) + self.constant / x }
     }
 }
 
@@ -106,10 +102,6 @@ impl PowerGain {
     }
 
     pub fn sensitivity(&self, speed: f64) -> f64 {
-        if speed < self.cap.x {
-            self.shape.base(speed)
-        } else {
-            self.cap.y + self.constant / speed
-        }
+        if speed < self.cap.x { self.shape.base(speed) } else { self.cap.y + self.constant / speed }
     }
 }

@@ -81,3 +81,52 @@ impl SettingsStore {
         Ok(stored.version)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temporary_store() -> (SettingsStore, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "mousecurve-store-{}-{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = fs::remove_dir_all(&root);
+        (SettingsStore::open(&root).expect("store opens"), root)
+    }
+
+    #[test]
+    fn users_start_from_the_login_screen_settings() {
+        let (store, root) = temporary_store();
+        let mut settings = Settings::default();
+        settings.profiles[0].output_dpi = 1600.0;
+        assert_eq!(store.save(Owner::LoginScreen, 0, settings.clone()).ok(), Some(1));
+        let loaded = store.load(Owner::User(1000));
+        assert_eq!(loaded.version, 0);
+        assert_eq!(loaded.settings, settings);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn stale_versions_are_rejected() {
+        let (store, root) = temporary_store();
+        assert_eq!(store.save(Owner::User(1000), 0, Settings::default()).ok(), Some(1));
+        assert!(matches!(
+            store.save(Owner::User(1000), 0, Settings::default()),
+            Err(SaveError::Conflict { current: 1 })
+        ));
+        assert_eq!(store.save(Owner::User(1000), 1, Settings::default()).ok(), Some(2));
+        assert_eq!(store.load(Owner::User(1000)).version, 2);
+        fs::remove_dir_all(root).ok();
+    }
+
+    #[test]
+    fn damaged_files_are_moved_aside() {
+        let (store, root) = temporary_store();
+        fs::write(root.join("users").join("1000.toml"), "not = [valid").expect("write");
+        assert_eq!(store.load(Owner::User(1000)).version, 0);
+        assert!(root.join("users").join("1000.toml.damaged").exists());
+        fs::remove_dir_all(root).ok();
+    }
+}

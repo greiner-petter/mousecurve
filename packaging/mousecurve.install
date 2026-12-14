@@ -1,0 +1,13 @@
+post_install() {
+  modprobe uinput 2>/dev/null || true
+  udevadm trigger --action=change --subsystem-match=misc --sysname-match=uinput
+  udevadm trigger --action=change --subsystem-match=input
+}
+
+post_upgrade() {
+  systemctl try-restart mousecurved.service 2>/dev/null || true
+}
+
+pre_remove() {
+  systemctl stop mousecurved.service 2>/dev/null || true
+}

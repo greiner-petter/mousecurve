@@ -1,4 +1,4 @@
-use mousecurve_core::{AccelArgs, DeviceTiming, Mode, Pipeline, Profile, SpeedArgs, Vec2, Accelerator};
+use mousecurve_core::{AccelArgs, Accelerator, DeviceTiming, Mode, Pipeline, Profile, SpeedArgs, Vec2};
 
 fn assert_close(actual: Vec2, expected: Vec2) {
     assert!(
@@ -46,7 +46,13 @@ fn output_dpi_scales_motion() {
 
 #[test]
 fn whole_mode_uses_the_combined_speed() {
-    let classic = AccelArgs { mode: Mode::Classic, gain: false, acceleration: 0.1, cap: Vec2::new(0.0, 0.0), ..AccelArgs::default() };
+    let classic = AccelArgs {
+        mode: Mode::Classic,
+        gain: false,
+        acceleration: 0.1,
+        cap: Vec2::new(0.0, 0.0),
+        ..AccelArgs::default()
+    };
     let profile = Profile { accel_x: classic, ..Profile::default() };
     let output = Accelerator::new(&profile).apply(Vec2::new(3.0, 4.0), 1.0, 1.0);
     assert_close(output, Vec2::new(3.0 * 1.5, 4.0 * 1.5));
@@ -54,7 +60,13 @@ fn whole_mode_uses_the_combined_speed() {
 
 #[test]
 fn component_mode_uses_each_axis_curve() {
-    let classic = AccelArgs { mode: Mode::Classic, gain: false, acceleration: 0.1, cap: Vec2::new(0.0, 0.0), ..AccelArgs::default() };
+    let classic = AccelArgs {
+        mode: Mode::Classic,
+        gain: false,
+        acceleration: 0.1,
+        cap: Vec2::new(0.0, 0.0),
+        ..AccelArgs::default()
+    };
     let profile = Profile {
         accel_x: classic,
         accel_y: AccelArgs::default(),
@@ -67,7 +79,13 @@ fn component_mode_uses_each_axis_curve() {
 
 #[test]
 fn input_dpi_normalizes_speed() {
-    let classic = AccelArgs { mode: Mode::Classic, gain: false, acceleration: 0.1, cap: Vec2::new(0.0, 0.0), ..AccelArgs::default() };
+    let classic = AccelArgs {
+        mode: Mode::Classic,
+        gain: false,
+        acceleration: 0.1,
+        cap: Vec2::new(0.0, 0.0),
+        ..AccelArgs::default()
+    };
     let profile = Profile { accel_x: classic, ..Profile::default() };
     let mut accelerator = Accelerator::new(&profile);
     let output = accelerator.apply(Vec2::new(10.0, 0.0), 0.5, 1.0);
@@ -100,7 +118,13 @@ fn measured_time_is_clamped() {
 
 #[test]
 fn motion_reports_curve_speeds() {
-    let classic = AccelArgs { mode: Mode::Classic, gain: false, acceleration: 0.1, cap: Vec2::new(0.0, 0.0), ..AccelArgs::default() };
+    let classic = AccelArgs {
+        mode: Mode::Classic,
+        gain: false,
+        acceleration: 0.1,
+        cap: Vec2::new(0.0, 0.0),
+        ..AccelArgs::default()
+    };
     let profile = Profile { accel_x: classic, ..Profile::default() };
     let mut pipeline = Pipeline::new(&profile, &DeviceTiming::default());
     let motion = pipeline.process((10, 0), 2.0);

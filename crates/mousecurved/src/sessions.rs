@@ -1,5 +1,5 @@
-use zbus::proxy;
 use zbus::OwnedObjectPath;
+use zbus::proxy;
 
 #[proxy(
     interface = "org.freedesktop.login1.Seat",

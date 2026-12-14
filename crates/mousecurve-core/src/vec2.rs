@@ -21,10 +21,7 @@ impl Vec2 {
     }
 
     pub fn rotated(self, direction: Self) -> Self {
-        Self::new(
-            self.x * direction.x - self.y * direction.y,
-            self.x * direction.y + self.y * direction.x,
-        )
+        Self::new(self.x * direction.x - self.y * direction.y, self.x * direction.y + self.y * direction.x)
     }
 
     pub fn magnitude(self) -> f64 {

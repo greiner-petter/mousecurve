@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=mousecurve
+GenericName=Mouse Acceleration
+Comment=Shape how your mouse accelerates
+Exec=mousecurve
+Icon=input-mouse
+Terminal=false
+Categories=Settings;HardwareSettings;GTK;
+Keywords=mouse;acceleration;sensitivity;pointer;rawaccel;
+StartupNotify=true

@@ -113,7 +113,8 @@ impl Accelerator {
             let speed = self.speed.whole_speed(weighted_velocity, time);
             let mut weight = profile.range_weights.x;
             if flags.directional_weight {
-                weight += 2.0 / std::f64::consts::PI * reference_angle * (profile.range_weights.y - profile.range_weights.x);
+                weight +=
+                    2.0 / std::f64::consts::PI * reference_angle * (profile.range_weights.y - profile.range_weights.x);
             }
             let scale = self.curve_x.weighted_sensitivity(speed, weight);
             let scale = self.speed.x.scale(scale, time);

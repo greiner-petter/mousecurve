@@ -113,11 +113,8 @@ impl SynchronousGain {
             let fraction = times_power_of_two(x, -e) - 1.0;
             let position = f64::from(range.steps) * (whole + fraction);
             let index = (position as usize).min(range.len() - 2);
-            let velocity = lerp(
-                f64::from(self.velocities[index]),
-                f64::from(self.velocities[index + 1]),
-                position - index as f64,
-            );
+            let velocity =
+                lerp(f64::from(self.velocities[index]), f64::from(self.velocities[index + 1]), position - index as f64);
             return velocity / x;
         }
         f64::from(self.velocities[0]) / self.first_speed

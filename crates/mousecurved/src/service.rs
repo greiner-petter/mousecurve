@@ -35,6 +35,8 @@ impl State {
             return false;
         }
         *current = owner;
+        lock(&self.watchers).clear();
+        self.input.speed_wanted.store(false, Ordering::Relaxed);
         let settings = lock(&self.store).load(owner).settings;
         self.input.apply(settings);
         true

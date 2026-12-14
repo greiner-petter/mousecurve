@@ -30,7 +30,11 @@ pub enum EngineError {
     Storage(String),
 }
 
-#[proxy(interface = "net.greinerpetter.mousecurve.Engine", default_service = "net.greinerpetter.mousecurve", default_path = "/net/greinerpetter/mousecurve")]
+#[proxy(
+    interface = "net.greinerpetter.mousecurve.Engine",
+    default_service = "net.greinerpetter.mousecurve",
+    default_path = "/net/greinerpetter/mousecurve"
+)]
 pub trait Engine {
     fn list_devices(&self) -> Result<Vec<DeviceInfo>, EngineError>;
 

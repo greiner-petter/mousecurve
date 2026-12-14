@@ -30,7 +30,12 @@ fn classic_with_exponent_two_grows_linearly() {
 
 #[test]
 fn classic_respects_input_offset() {
-    let curve = Curve::new(&AccelArgs { input_offset: 4.0, acceleration: 0.1, cap: Vec2::new(0.0, 0.0), ..args(Mode::Classic, false) });
+    let curve = Curve::new(&AccelArgs {
+        input_offset: 4.0,
+        acceleration: 0.1,
+        cap: Vec2::new(0.0, 0.0),
+        ..args(Mode::Classic, false)
+    });
     assert_eq!(curve.sensitivity(3.0), 1.0);
     assert_close(curve.sensitivity(14.0), 1.0 + 0.1 * 100.0 / 14.0, 1e-12);
 }
@@ -67,7 +72,12 @@ fn power_gain_output_cap_limits_gain() {
 
 #[test]
 fn power_legacy_is_scaled_power() {
-    let curve = Curve::new(&AccelArgs { scale: 0.5, exponent_power: 0.3, cap: Vec2::new(0.0, 0.0), ..args(Mode::Power, false) });
+    let curve = Curve::new(&AccelArgs {
+        scale: 0.5,
+        exponent_power: 0.3,
+        cap: Vec2::new(0.0, 0.0),
+        ..args(Mode::Power, false)
+    });
     assert_close(curve.sensitivity(20.0), 10f64.powf(0.3), 1e-12);
 }
 
@@ -144,10 +154,7 @@ fn lookup_sensitivity_interpolates_between_points() {
 
 #[test]
 fn lookup_velocity_divides_by_speed() {
-    let curve = Curve::new(&AccelArgs {
-        lookup_points: vec![[1.0, 1.0], [10.0, 20.0]],
-        ..args(Mode::Lookup, true)
-    });
+    let curve = Curve::new(&AccelArgs { lookup_points: vec![[1.0, 1.0], [10.0, 20.0]], ..args(Mode::Lookup, true) });
     assert_close(curve.sensitivity(10.0), 2.0, 1e-6);
 }
 

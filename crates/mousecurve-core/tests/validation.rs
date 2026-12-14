@@ -37,7 +37,8 @@ fn vertical_curve_is_checked_only_in_component_mode() {
     let broken = AccelArgs { smooth: 2.0, ..AccelArgs::default() };
     let whole = Profile { accel_y: broken.clone(), ..Profile::default() };
     assert_eq!(validate_profile(&whole), Ok(()));
-    let component = Profile { accel_y: broken, speed: SpeedArgs { whole: false, ..SpeedArgs::default() }, ..Profile::default() };
+    let component =
+        Profile { accel_y: broken, speed: SpeedArgs { whole: false, ..SpeedArgs::default() }, ..Profile::default() };
     assert_eq!(
         validate_profile(&component),
         Err(vec![ValidationError::Curve { axis: Axis::Y, problem: CurveProblem::Smooth }])

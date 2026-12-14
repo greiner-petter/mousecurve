@@ -16,15 +16,8 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Mode; 7] = [
-        Mode::NoAccel,
-        Mode::Classic,
-        Mode::Jump,
-        Mode::Natural,
-        Mode::Synchronous,
-        Mode::Power,
-        Mode::Lookup,
-    ];
+    pub const ALL: [Mode; 7] =
+        [Mode::NoAccel, Mode::Classic, Mode::Jump, Mode::Natural, Mode::Synchronous, Mode::Power, Mode::Lookup];
 
     pub fn label(self) -> &'static str {
         match self {

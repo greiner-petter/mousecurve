@@ -55,7 +55,8 @@ async fn forward_speed(connection: zbus::Connection, state: Arc<State>) -> anyho
     while speed.changed().await.is_ok() {
         let Some(sample) = speed.borrow_and_update().clone() else { continue };
         for watcher in state.watchers() {
-            let emitter = SignalEmitter::new(&connection, OBJECT_PATH)?.set_destination(BusName::Unique(watcher.into()));
+            let emitter =
+                SignalEmitter::new(&connection, OBJECT_PATH)?.set_destination(BusName::Unique(watcher.into()));
             if let Err(error) =
                 Engine::speed_sample(&emitter, &sample.device, sample.input_speed, sample.output_speed).await
             {

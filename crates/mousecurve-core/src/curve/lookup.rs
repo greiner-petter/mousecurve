@@ -9,10 +9,7 @@ pub struct Lookup {
 
 impl Lookup {
     pub fn new(args: &AccelArgs) -> Self {
-        Self {
-            points: args.lookup_points.iter().map(|&[x, y]| (x as f32, y as f32)).collect(),
-            velocity: args.gain,
-        }
+        Self { points: args.lookup_points.iter().map(|&[x, y]| (x as f32, y as f32)).collect(), velocity: args.gain }
     }
 
     fn finish(&self, y: f64, x: f64) -> f64 {

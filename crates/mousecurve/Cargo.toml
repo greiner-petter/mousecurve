@@ -13,6 +13,7 @@ mousecurve-dbus.workspace = true
 anyhow.workspace = true
 zbus.workspace = true
 tokio.workspace = true
+futures-util.workspace = true
 gtk.workspace = true
 adw.workspace = true
 clap.workspace = true
