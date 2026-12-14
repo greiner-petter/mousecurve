@@ -11,7 +11,7 @@ mod vec2;
 
 pub use accelerator::Accelerator;
 pub use curve::Curve;
-pub use pipeline::{DeviceTiming, Pipeline};
+pub use pipeline::{DeviceTiming, Motion, Pipeline};
 pub use plot::{CurvePoint, sample_curve};
 pub use profile::{AccelArgs, Axis, CapMode, Mode, Profile, SpeedArgs};
 pub use validation::{CurveProblem, ValidationError, validate_profile, validate_timing};

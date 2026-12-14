@@ -23,6 +23,13 @@ impl Default for DeviceTiming {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Motion {
+    pub counts: (i32, i32),
+    pub input_speed: f64,
+    pub output_speed: f64,
+}
+
 #[derive(Clone, Debug)]
 pub struct Pipeline {
     accelerator: Accelerator,
@@ -62,25 +69,25 @@ impl Pipeline {
         if self.measure_time { elapsed_ms.max(min).min(max) } else { min }
     }
 
-    pub fn input_speed(&self, counts: (i32, i32), time: f64) -> f64 {
-        Vec2::new(f64::from(counts.0), f64::from(counts.1)).magnitude() * self.dpi_factor / time
-    }
-
-    pub fn process(&mut self, counts: (i32, i32), elapsed_ms: f64) -> (i32, i32) {
+    pub fn process(&mut self, counts: (i32, i32), elapsed_ms: f64) -> Motion {
         let input = Vec2::new(f64::from(counts.0), f64::from(counts.1));
         if input.is_zero() {
-            return counts;
+            return Motion { counts, input_speed: 0.0, output_speed: 0.0 };
         }
         let time = self.report_time(elapsed_ms);
         let output = self.accelerator.apply(input, self.dpi_factor, time);
+        let input_speed = input.magnitude() * self.dpi_factor / time;
+        let output_speed = output.magnitude() / time;
         let carried = Vec2::new(output.x + self.carry.x, output.y + self.carry.y);
         let whole = Vec2::new(carried.x.trunc(), carried.y.trunc());
         let carry = Vec2::new(carried.x - whole.x, carried.y - whole.y);
-        if carry.x.abs() < 1.0 && carry.y.abs() < 1.0 && whole.x.abs() <= f64::from(i32::MAX) && whole.y.abs() <= f64::from(i32::MAX) {
+        let representable = whole.x.abs() <= f64::from(i32::MAX) && whole.y.abs() <= f64::from(i32::MAX);
+        let counts = if carry.x.abs() < 1.0 && carry.y.abs() < 1.0 && representable {
             self.carry = carry;
             (whole.x as i32, whole.y as i32)
         } else {
             counts
-        }
+        };
+        Motion { counts, input_speed, output_speed }
     }
 }

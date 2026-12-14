@@ -11,7 +11,7 @@ fn assert_close(actual: Vec2, expected: Vec2) {
 fn default_profile_passes_motion_through() {
     let mut pipeline = Pipeline::new(&Profile::default(), &DeviceTiming::default());
     for counts in [(1, 0), (-7, 3), (120, -45)] {
-        assert_eq!(pipeline.process(counts, 1.0), counts);
+        assert_eq!(pipeline.process(counts, 1.0).counts, counts);
     }
 }
 
@@ -78,7 +78,7 @@ fn input_dpi_normalizes_speed() {
 fn fractional_output_carries_over() {
     let profile = Profile { output_dpi: 500.0, ..Profile::default() };
     let mut pipeline = Pipeline::new(&profile, &DeviceTiming::default());
-    let outputs: Vec<_> = (0..4).map(|_| pipeline.process((1, 0), 1.0).0).collect();
+    let outputs: Vec<_> = (0..4).map(|_| pipeline.process((1, 0), 1.0).counts.0).collect();
     assert_eq!(outputs, vec![0, 1, 0, 1]);
 }
 
@@ -96,4 +96,15 @@ fn measured_time_is_clamped() {
     let pipeline = Pipeline::new(&Profile::default(), &timing);
     assert_eq!(pipeline.report_time(0.5), 2.0);
     assert_eq!(pipeline.report_time(500.0), 100.0);
+}
+
+#[test]
+fn motion_reports_curve_speeds() {
+    let classic = AccelArgs { mode: Mode::Classic, gain: false, acceleration: 0.1, cap: Vec2::new(0.0, 0.0), ..AccelArgs::default() };
+    let profile = Profile { accel_x: classic, ..Profile::default() };
+    let mut pipeline = Pipeline::new(&profile, &DeviceTiming::default());
+    let motion = pipeline.process((10, 0), 2.0);
+    assert!((motion.input_speed - 5.0).abs() < 1e-9);
+    assert!((motion.output_speed - 7.5).abs() < 1e-9);
+    assert_eq!(motion.counts, (15, 0));
 }
