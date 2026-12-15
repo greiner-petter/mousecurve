@@ -1,5 +1,5 @@
 use super::poller::set_nonblocking;
-use super::twin::{PHYS_PREFIX, Twin};
+use super::twin::{Twin, is_twin};
 use evdev::raw_stream::RawDevice;
 use evdev::{AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode, SynchronizationCode};
 use mousecurve_core::{Motion, Pipeline};
@@ -47,8 +47,7 @@ fn moves_relatively(device: &RawDevice) -> bool {
 impl Mouse {
     pub fn open(node: &Path) -> io::Result<Opened> {
         let device = RawDevice::open(node)?;
-        let is_twin = device.physical_path().is_some_and(|phys| phys.starts_with(PHYS_PREFIX));
-        if is_twin || !moves_relatively(&device) {
+        if is_twin(&device, node) || !moves_relatively(&device) {
             return Ok(Opened::Ignored);
         }
         set_nonblocking(device.as_raw_fd())?;
@@ -103,7 +102,7 @@ impl Mouse {
         if self.twin.is_some() {
             return Ok(());
         }
-        let twin = Twin::mirror(&self.device, node_name(&self.node))?;
+        let twin = Twin::mirror(&self.device)?;
         self.device.grab()?;
         self.twin = Some(twin);
         self.pressed = AttributeSet::new();
