@@ -5,7 +5,7 @@ ConditionUser=!@system
 
 [Service]
 Type=dbus
-BusName=net.greinerpetter.mousecurve
+BusName=net.greinerpetter.mousecurve.Engine
 ExecStart=/usr/bin/mousecurved
 Restart=on-failure
 NoNewPrivileges=yes

@@ -2,7 +2,9 @@ use serde::{Deserialize, Serialize};
 use zbus::proxy;
 use zbus::zvariant::Type;
 
-pub const SERVICE: &str = "net.greinerpetter.mousecurve";
+/// The engine's bus name. It must differ from the GUI's application ID,
+/// which GTK claims as a bus name of its own to keep a single window.
+pub const SERVICE: &str = "net.greinerpetter.mousecurve.Engine";
 pub const OBJECT_PATH: &str = "/net/greinerpetter/mousecurve";
 pub const INTERFACE: &str = "net.greinerpetter.mousecurve.Engine";
 pub const API_VERSION: u32 = 1;
@@ -19,7 +21,7 @@ pub struct DeviceInfo {
 
 #[proxy(
     interface = "net.greinerpetter.mousecurve.Engine",
-    default_service = "net.greinerpetter.mousecurve",
+    default_service = "net.greinerpetter.mousecurve.Engine",
     default_path = "/net/greinerpetter/mousecurve"
 )]
 pub trait Engine {
