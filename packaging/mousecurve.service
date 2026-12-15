@@ -1,0 +1,15 @@
+[Unit]
+Description=mousecurve pointer acceleration
+Documentation=https://github.com/greiner-petter/mousecurve
+ConditionUser=!@system
+
+[Service]
+ExecStart=/usr/bin/mousecurve engine
+Restart=on-failure
+NoNewPrivileges=yes
+LockPersonality=yes
+RestrictRealtime=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=default.target

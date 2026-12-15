@@ -1,39 +1,31 @@
-[workspace]
-resolver = "3"
-members = ["crates/*"]
-
-[workspace.package]
-version = "0.1.0"
+[package]
+name = "mousecurve"
+version = "0.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/greiner-petter/mousecurve"
 rust-version = "1.89"
+description = "Shape how your mouse accelerates"
 
-[workspace.dependencies]
-mousecurve-core = { path = "crates/mousecurve-core" }
-mousecurve-profile = { path = "crates/mousecurve-profile" }
-mousecurve-dbus = { path = "crates/mousecurve-dbus" }
+[dependencies]
 anyhow = "1"
 thiserror = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
-zbus = { version = "6", default-features = false, features = ["tokio", "proxy", "service"] }
-tokio = { version = "1", features = ["rt", "macros", "sync", "time", "signal"] }
-futures-util = { version = "0.3", default-features = false }
 evdev = "0.13"
 udev = "0.9"
 libc = "0.2"
 log = "0.4"
 env_logger = "0.11"
-gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
-adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
 clap = { version = "4", features = ["derive"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 
-[workspace.lints.rust]
+[lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
-[workspace.lints.clippy]
+[lints.clippy]
 all = { level = "warn", priority = -1 }
 
 [profile.release]

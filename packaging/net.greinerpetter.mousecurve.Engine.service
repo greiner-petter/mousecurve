@@ -1,4 +1,0 @@
-[D-BUS Service]
-Name=net.greinerpetter.mousecurve.Engine
-Exec=/usr/bin/mousecurved
-SystemdService=mousecurved.service

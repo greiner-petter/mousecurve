@@ -1,11 +1,11 @@
 pkgname=mousecurve
-pkgver=0.1.0
+pkgver=0.2.0
 pkgrel=1
 pkgdesc='Userspace mouse acceleration with Raw Accel compatible curves'
 arch=('x86_64' 'aarch64')
 url='https://github.com/greiner-petter/mousecurve'
 license=('MIT')
-depends=('gtk4' 'libadwaita' 'systemd-libs' 'dbus')
+depends=('gtk4' 'libadwaita' 'systemd-libs')
 makedepends=('cargo')
 install=mousecurve.install
 source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
@@ -32,14 +32,12 @@ check() {
 
 package() {
   cd "$pkgname-$pkgver"
-  install -Dm755 target/release/mousecurved "$pkgdir/usr/bin/mousecurved"
   install -Dm755 target/release/mousecurve "$pkgdir/usr/bin/mousecurve"
   install -Dm644 packaging/70-mousecurve.rules "$pkgdir/usr/lib/udev/rules.d/70-mousecurve.rules"
   install -Dm644 packaging/mousecurve-modules.conf "$pkgdir/usr/lib/modules-load.d/mousecurve.conf"
-  install -Dm644 packaging/mousecurved.service "$pkgdir/usr/lib/systemd/user/mousecurved.service"
+  install -Dm644 packaging/mousecurve.service "$pkgdir/usr/lib/systemd/user/mousecurve.service"
   install -dm755 "$pkgdir/usr/lib/systemd/user/default.target.wants"
-  ln -s ../mousecurved.service "$pkgdir/usr/lib/systemd/user/default.target.wants/mousecurved.service"
-  install -Dm644 packaging/net.greinerpetter.mousecurve.Engine.service "$pkgdir/usr/share/dbus-1/services/net.greinerpetter.mousecurve.Engine.service"
+  ln -s ../mousecurve.service "$pkgdir/usr/lib/systemd/user/default.target.wants/mousecurve.service"
   install -Dm644 packaging/net.greinerpetter.mousecurve.desktop "$pkgdir/usr/share/applications/net.greinerpetter.mousecurve.desktop"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 }
