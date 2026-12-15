@@ -15,7 +15,7 @@ use std::time::Duration;
 /// Edits reach the disk, and so the engine, this long after the last change.
 const SAVE_DELAY: Duration = Duration::from_millis(250);
 /// Below this width the graph moves above the controls.
-const NARROW_WIDTH_SP: f64 = 760.0;
+const NARROW_WIDTH_SP: f64 = 800.0;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Engine {
@@ -141,10 +141,10 @@ impl Window {
         header.pack_end(&primary_button);
 
         let editor = self.editor.widget();
-        editor.set_width_request(420);
-        editor.set_hexpand(false);
+        editor.set_width_request(360);
         editor.set_vexpand(true);
-        let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        // Side by side, the graph and the controls share the width equally.
+        let content = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).homogeneous(true).build();
         content.append(self.graph.widget());
         content.append(editor);
         self.toasts.set_child(Some(&content));
@@ -161,6 +161,7 @@ impl Window {
             adw::LengthUnit::Sp,
         ));
         narrow.add_setter(&content, "orientation", Some(&gtk::Orientation::Vertical.to_value()));
+        narrow.add_setter(&content, "homogeneous", Some(&false.to_value()));
         narrow.add_setter(self.graph.widget(), "vexpand", Some(&false.to_value()));
         narrow.add_setter(editor, "width-request", Some(&(-1i32).to_value()));
         self.window.add_breakpoint(narrow);
