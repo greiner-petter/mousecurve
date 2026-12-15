@@ -52,7 +52,7 @@ fn mode_label(mode: Mode) -> &'static str {
         Mode::Classic => "Classic",
         Mode::Natural => "Natural",
         Mode::Synchronous => "Synchronous",
-        Mode::Motivity => "Motivity",
+        Mode::Motivity => "Motivity (Legacy)",
         Mode::Power => "Power",
         Mode::Jump => "Jump",
         Mode::Lookup => "LUT",
@@ -65,7 +65,7 @@ fn mode_description(mode: Mode) -> &'static str {
         Mode::Classic => "Sensitivity rises steadily the faster you move",
         Mode::Natural => "Rises quickly, then levels off at a limit",
         Mode::Synchronous => "Slower below a chosen speed, faster above it",
-        Mode::Motivity => "Raw Accel 1.5's S-curve",
+        Mode::Motivity => "Raw Accel's older S-curve, now part of Synchronous",
         Mode::Power => "Sensitivity follows a power of your speed",
         Mode::Jump => "Switches to another sensitivity at a chosen speed",
         Mode::Lookup => "Follows the points of a lookup table",
@@ -225,6 +225,39 @@ fn advanced_fields() -> Vec<ProfileField> {
     ]
 }
 
+const ANISOTROPY_FIELDS: usize = 5;
+
+/// Raw Accel's anisotropy: horizontal and vertical motion treated differently.
+fn anisotropy_fields() -> Vec<ProfileField> {
+    vec![
+        ProfileField {
+            row: spin("Domain X", "How much horizontal motion counts toward speed", (0.01, 100.0), 0.05, 2),
+            read: |p| p.domain_weights.x,
+            write: |p, v| p.domain_weights.x = v,
+        },
+        ProfileField {
+            row: spin("Domain Y", "How much vertical motion counts toward speed", (0.01, 100.0), 0.05, 2),
+            read: |p| p.domain_weights.y,
+            write: |p, v| p.domain_weights.y = v,
+        },
+        ProfileField {
+            row: spin("Range X", "How much acceleration horizontal motion gets", (0.0, 100.0), 0.05, 2),
+            read: |p| p.range_weights.x,
+            write: |p, v| p.range_weights.x = v,
+        },
+        ProfileField {
+            row: spin("Range Y", "How much acceleration vertical motion gets", (0.0, 100.0), 0.05, 2),
+            read: |p| p.range_weights.y,
+            write: |p, v| p.range_weights.y = v,
+        },
+        ProfileField {
+            row: spin("Lp Norm", "2 is straight-line distance, higher uses the faster axis", (0.1, 64.0), 0.1, 1),
+            read: |p| p.speed.lp_norm,
+            write: |p, v| p.speed.lp_norm = v,
+        },
+    ]
+}
+
 fn lookup_text(points: &[[f64; 2]]) -> String {
     points.iter().map(|[x, y]| format!("{x},{y}")).collect::<Vec<_>>().join("; ")
 }
@@ -282,7 +315,7 @@ impl Editor {
                 .title("Gain")
                 .subtitle("Shape the gain instead of the sensitivity, as Raw Accel does by default")
                 .build(),
-            advanced_fields: advanced_fields(),
+            advanced_fields: advanced_fields().into_iter().chain(anisotropy_fields()).collect(),
             separate_axes: adw::ActionRow::builder()
                 .title("Separate vertical curve")
                 .subtitle("Set in the profile file; the graph shows it in orange")
@@ -331,13 +364,23 @@ impl Editor {
         self.page.add(&self.acceleration);
 
         let advanced = adw::ExpanderRow::builder().title("Advanced").build();
+        let anisotropy = adw::ExpanderRow::builder()
+            .title("Anisotropy")
+            .subtitle("Treat horizontal and vertical motion differently")
+            .build();
         advanced.add_row(&self.gain);
-        for field in &self.advanced_fields {
-            advanced.add_row(&field.row);
+        let first_anisotropy = self.advanced_fields.len() - ANISOTROPY_FIELDS;
+        for (index, field) in self.advanced_fields.iter().enumerate() {
+            if index < first_anisotropy {
+                advanced.add_row(&field.row);
+            } else {
+                anisotropy.add_row(&field.row);
+            }
         }
         advanced.add_row(&self.separate_axes);
         let group = adw::PreferencesGroup::new();
         group.add(&advanced);
+        group.add(&anisotropy);
         self.page.add(&group);
 
         self.on_edit(&self.sensitivity, |editor, row| {
