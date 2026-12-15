@@ -1,6 +1,6 @@
 use super::curve_graph::{CurveGraph, GraphView};
 use super::document::Document;
-use super::rows::{combo_row, group, icon_button, set_combo_labels, spin_row, switch_row};
+use super::rows::{combo_row, group, icon_button, select, set_combo_labels, spin_row, switch_row};
 use adw::prelude::*;
 use mousecurve_core::{AccelArgs, Axis, CapMode, Mode, Profile};
 use std::cell::{Cell, RefCell};
@@ -515,18 +515,18 @@ impl CurvePage {
         let axis = document.editing_axis();
         let args = profile.args(axis);
         set_combo_labels(&self.profile_row, &document.profile_names());
-        self.profile_row.set_selected(document.profile as u32);
+        select(&self.profile_row, document.profile as u32);
         if self.name_row.text() != profile.name {
             self.name_row.set_text(&profile.name);
         }
         self.remove_button.set_sensitive(document.settings.profiles.len() > 1);
         self.separate_row.set_active(!profile.speed.whole);
         self.axis_row.set_visible(!profile.speed.whole);
-        self.axis_row.set_selected(if axis == Axis::Y { 1 } else { 0 });
-        self.mode_row.set_selected(index_of(&Mode::ALL, &args.mode));
+        select(&self.axis_row, if axis == Axis::Y { 1 } else { 0 });
+        select(&self.mode_row, index_of(&Mode::ALL, &args.mode));
         self.gain_row.set_active(args.gain);
         self.gain_row.set_visible(args.mode != Mode::NoAccel);
-        self.cap_mode_row.set_selected(index_of(&CapMode::ALL, &args.cap_mode));
+        select(&self.cap_mode_row, index_of(&CapMode::ALL, &args.cap_mode));
         self.cap_mode_row.set_visible(is_capped(args));
         self.lookup_row.set_visible(args.mode == Mode::Lookup);
         if parse_lookup(&self.lookup_row.text()).as_ref() != Some(&args.lookup_points) {
