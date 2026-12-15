@@ -105,20 +105,21 @@ impl Graph {
         // accent color; the grid takes the plain text color from its parent.
         let area = gtk::DrawingArea::builder().content_height(220).hexpand(true).vexpand(true).build();
         area.add_css_class("accent");
-        let frame = gtk::Frame::builder().child(&area).build();
-        frame.add_css_class("view");
-
-        let switcher = gtk::Box::builder().halign(gtk::Align::Center).css_classes(["linked"]).build();
+        // The view switcher sits inside the graph's card, above the plot it
+        // controls.
+        let switcher =
+            gtk::Box::builder().halign(gtk::Align::Center).margin_top(10).css_classes(["linked"]).build();
+        let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["card"]).build();
+        card.append(&switcher);
+        card.append(&area);
         let root = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .spacing(12)
             .margin_top(12)
             .margin_bottom(12)
             .margin_start(12)
             .margin_end(12)
             .build();
-        root.append(&frame);
-        root.append(&switcher);
+        root.append(&card);
 
         let graph = Rc::new(Self {
             root,
@@ -132,7 +133,7 @@ impl Graph {
 
         let mut first: Option<gtk::ToggleButton> = None;
         for view in View::ALL {
-            let button = gtk::ToggleButton::builder().label(view.label()).tooltip_text(view.tooltip()).build();
+            let button = gtk::ToggleButton::builder().label(view.label()).tooltip_text(view.tooltip()).css_classes(["small"]).build();
             button.set_active(view == View::Sensitivity);
             if let Some(first) = &first {
                 button.set_group(Some(first));
@@ -271,7 +272,7 @@ impl Graph {
             }
         }
         cr.set_source_rgba(r, g, b, 0.7);
-        let caption = "Hand speed (counts/ms)";
+        let caption = "Input Speed (counts/ms)";
         if let Ok(extents) = cr.text_extents(caption) {
             cr.move_to(plot.left + (plot.width - extents.width()) / 2.0, plot.top + plot.height + 36.0);
             let _ = cr.show_text(caption);

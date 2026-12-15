@@ -131,6 +131,7 @@ impl Window {
         actions.append(Some("_New Profile…"), Some("win.new-profile"));
         actions.append(Some("_Duplicate"), Some("win.duplicate-profile"));
         actions.append(Some("_Rename…"), Some("win.rename-profile"));
+        actions.append(Some("Reset to _Defaults"), Some("win.reset-profile"));
         actions.append(Some("De_lete"), Some("win.delete-profile"));
         let menu = gio::Menu::new();
         menu.append_section(None, &self.profile_menu);
@@ -196,6 +197,7 @@ impl Window {
         self.add_action("duplicate-profile", |window| window.duplicate_profile());
         self.add_action("rename-profile", |window| window.rename_profile());
         self.add_action("delete-profile", |window| window.delete_profile());
+        self.add_action("reset-profile", |window| window.reset_profile());
         self.add_action("mice", |window| window.show_mice());
         self.add_action("import", |window| {
             glib::spawn_future_local(async move { window.import_rawaccel().await });
@@ -367,6 +369,35 @@ impl Window {
             window.reload_names();
             window.show_active_profile();
         });
+    }
+
+    /// Puts every value of the profile back to Raw Accel's defaults, with a
+    /// way back.
+    fn reset_profile(self: Rc<Self>) {
+        let before = self.profile.borrow().clone();
+        let defaults = Profile { name: before.name.clone(), ..Profile::default() };
+        if before == defaults {
+            self.toast("Already at the defaults");
+            return;
+        }
+        self.replace_profile(defaults);
+        let toast = adw::Toast::builder().title(format!("Reset “{}”", before.name)).button_label("_Undo").build();
+        let weak = Rc::downgrade(&self);
+        toast.connect_button_clicked(move |_| {
+            if let Some(window) = weak.upgrade()
+                && window.profile.borrow().name == before.name
+            {
+                window.replace_profile(before.clone());
+            }
+        });
+        self.toasts.add_toast(toast);
+    }
+
+    /// Swaps in new values for the active profile and saves them like an edit.
+    fn replace_profile(self: &Rc<Self>, profile: Profile) {
+        *self.profile.borrow_mut() = profile;
+        self.editor.refresh();
+        self.profile_edited();
     }
 
     /// Deletes right away and offers to undo, rather than asking first.
