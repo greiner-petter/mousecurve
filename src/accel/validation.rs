@@ -71,6 +71,8 @@ pub enum CurveProblem {
     Limit,
     #[error("synchronous speed must be positive")]
     SyncSpeed,
+    #[error("midpoint must be positive")]
+    Midpoint,
     #[error("smooth must be between 0 and 1")]
     Smooth,
 }
@@ -118,6 +120,7 @@ fn curve_problems(args: &AccelArgs) -> Vec<CurveProblem> {
     check(args.exponent_power <= 0.0, CurveProblem::ExponentPower);
     check(args.limit <= 0.0, CurveProblem::Limit);
     check(args.sync_speed <= 0.0, CurveProblem::SyncSpeed);
+    check(args.midpoint <= 0.0, CurveProblem::Midpoint);
     check(!(0.0..=1.0).contains(&args.smooth), CurveProblem::Smooth);
     problems
 }
@@ -136,6 +139,8 @@ fn finite_numbers(profile: &Profile) -> impl Iterator<Item = (&'static str, f64)
             a.exponent_power,
             a.limit,
             a.sync_speed,
+            a.growth_rate,
+            a.midpoint,
             a.smooth,
             a.cap.x,
             a.cap.y,

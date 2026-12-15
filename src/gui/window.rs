@@ -161,10 +161,28 @@ impl Window {
             NARROW_WIDTH_SP,
             adw::LengthUnit::Sp,
         ));
-        narrow.add_setter(&content, "orientation", Some(&gtk::Orientation::Vertical.to_value()));
         narrow.add_setter(&content, "homogeneous", Some(&false.to_value()));
-        narrow.add_setter(self.graph.widget(), "vexpand", Some(&false.to_value()));
         narrow.add_setter(editor, "width-request", Some(&(-1i32).to_value()));
+        // Narrow, the graph moves into the controls' scrolling column, so it
+        // can stay large and still leave the controls room.
+        let weak = Rc::downgrade(self);
+        let stacked_content = content.clone();
+        narrow.connect_apply(move |_| {
+            let Some(window) = weak.upgrade() else { return };
+            let graph = window.graph.widget();
+            stacked_content.remove(graph);
+            window.graph.set_stacked(true);
+            window.editor.set_header(Some(graph.upcast_ref()));
+        });
+        let weak = Rc::downgrade(self);
+        let side_content = content.clone();
+        narrow.connect_unapply(move |_| {
+            let Some(window) = weak.upgrade() else { return };
+            let graph = window.graph.widget();
+            window.editor.set_header(None);
+            window.graph.set_stacked(false);
+            side_content.prepend(graph);
+        });
         self.window.add_breakpoint(narrow);
 
         let weak = Rc::downgrade(self);

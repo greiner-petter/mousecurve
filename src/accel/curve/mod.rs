@@ -29,6 +29,19 @@ pub enum Curve {
     Lookup(Lookup),
 }
 
+/// Raw Accel 1.5's Motivity sigmoid, exp(ln(m) · tanh(e^g · ln(x/mid) / 2)),
+/// is exactly Synchronous with a smoothness of 0.5, the sync speed at the
+/// midpoint and gamma = ln(m) · e^g / 2.
+fn motivity_as_synchronous(args: &AccelArgs) -> AccelArgs {
+    AccelArgs {
+        mode: Mode::Synchronous,
+        gamma: args.motivity.ln() * args.growth_rate.exp() / 2.0,
+        sync_speed: args.midpoint,
+        smooth: 0.5,
+        ..args.clone()
+    }
+}
+
 impl Curve {
     pub fn new(args: &AccelArgs) -> Self {
         match (args.mode, args.gain) {
@@ -43,6 +56,7 @@ impl Curve {
             (Mode::Power, false) => Curve::PowerLegacy(PowerLegacy::new(args)),
             (Mode::Synchronous, true) => Curve::SynchronousGain(SynchronousGain::new(args)),
             (Mode::Synchronous, false) => Curve::SynchronousLegacy(SynchronousLegacy::new(args)),
+            (Mode::Motivity, _) => Curve::new(&motivity_as_synchronous(args)),
             (Mode::Lookup, _) => Curve::Lookup(Lookup::new(args)),
         }
     }

@@ -9,6 +9,8 @@ pub enum Mode {
     Jump,
     Natural,
     Synchronous,
+    /// Raw Accel 1.5's Motivity curve, which Synchronous replaced.
+    Motivity,
     Power,
     Lookup,
     #[default]
@@ -16,8 +18,8 @@ pub enum Mode {
 }
 
 impl Mode {
-    pub const ALL: [Mode; 7] =
-        [Mode::NoAccel, Mode::Classic, Mode::Jump, Mode::Natural, Mode::Synchronous, Mode::Power, Mode::Lookup];
+    pub const ALL: [Mode; 8] =
+        [Mode::NoAccel, Mode::Classic, Mode::Jump, Mode::Natural, Mode::Synchronous, Mode::Motivity, Mode::Power, Mode::Lookup];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -25,6 +27,7 @@ impl Mode {
             Mode::Jump => "Jump",
             Mode::Natural => "Natural",
             Mode::Synchronous => "Synchronous",
+            Mode::Motivity => "Motivity",
             Mode::Power => "Power",
             Mode::Lookup => "Lookup table",
             Mode::NoAccel => "No acceleration",
@@ -84,6 +87,8 @@ pub struct AccelArgs {
     pub exponent_power: f64,
     pub limit: f64,
     pub sync_speed: f64,
+    pub growth_rate: f64,
+    pub midpoint: f64,
     pub smooth: f64,
     pub cap: Vec2,
     pub cap_mode: CapMode,
@@ -106,6 +111,8 @@ impl Default for AccelArgs {
             exponent_power: 0.05,
             limit: 1.5,
             sync_speed: 5.0,
+            growth_rate: 1.0,
+            midpoint: 5.0,
             smooth: 0.5,
             cap: Vec2::new(15.0, 1.5),
             cap_mode: CapMode::Output,

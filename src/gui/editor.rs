@@ -35,8 +35,16 @@ fn has_cap(args: &AccelArgs) -> bool {
     matches!(args.mode, Mode::Classic | Mode::Power)
 }
 
-const MODES: [Mode; 7] =
-    [Mode::NoAccel, Mode::Classic, Mode::Natural, Mode::Synchronous, Mode::Power, Mode::Jump, Mode::Lookup];
+const MODES: [Mode; 8] = [
+    Mode::NoAccel,
+    Mode::Classic,
+    Mode::Natural,
+    Mode::Synchronous,
+    Mode::Motivity,
+    Mode::Power,
+    Mode::Jump,
+    Mode::Lookup,
+];
 
 fn mode_label(mode: Mode) -> &'static str {
     match mode {
@@ -44,6 +52,7 @@ fn mode_label(mode: Mode) -> &'static str {
         Mode::Classic => "Classic",
         Mode::Natural => "Natural",
         Mode::Synchronous => "Synchronous",
+        Mode::Motivity => "Motivity",
         Mode::Power => "Power",
         Mode::Jump => "Jump",
         Mode::Lookup => "LUT",
@@ -56,6 +65,7 @@ fn mode_description(mode: Mode) -> &'static str {
         Mode::Classic => "Sensitivity rises steadily the faster you move",
         Mode::Natural => "Rises quickly, then levels off at a limit",
         Mode::Synchronous => "Slower below a chosen speed, faster above it",
+        Mode::Motivity => "Raw Accel 1.5's S-curve",
         Mode::Power => "Sensitivity follows a power of your speed",
         Mode::Jump => "Switches to another sensitivity at a chosen speed",
         Mode::Lookup => "Follows the points of a lookup table",
@@ -117,16 +127,28 @@ fn curve_fields() -> Vec<CurveField> {
             shown: |a| matches!(a.mode, Mode::Jump | Mode::Synchronous),
         },
         CurveField {
+            row: spin("Growth Rate", "Steepness around the midpoint", (-10.0, 10.0), 0.05, 2),
+            read: |a| a.growth_rate,
+            write: |a, v| a.growth_rate = v,
+            shown: |a| a.mode == Mode::Motivity,
+        },
+        CurveField {
             row: spin("Motivity", "Ratio between the highest and lowest sensitivity", (1.0, 100.0), 0.05, 2),
             read: |a| a.motivity,
             write: |a, v| a.motivity = v,
-            shown: |a| a.mode == Mode::Synchronous,
+            shown: |a| matches!(a.mode, Mode::Synchronous | Mode::Motivity),
         },
         CurveField {
             row: spin("Sync Speed", "Input speed that keeps a sensitivity of 1× (counts/ms)", (0.0, 1000.0), 0.1, 2),
             read: |a| a.sync_speed,
             write: |a, v| a.sync_speed = v,
             shown: |a| a.mode == Mode::Synchronous,
+        },
+        CurveField {
+            row: spin("Midpoint", "Input speed that keeps a sensitivity of 1× (counts/ms)", (0.01, 1000.0), 0.1, 2),
+            read: |a| a.midpoint,
+            write: |a, v| a.midpoint = v,
+            shown: |a| a.mode == Mode::Motivity,
         },
         CurveField {
             row: spin("Input Jump", "Input speed where the jump happens (counts/ms)", (0.0, 1000.0), 0.1, 2),
@@ -220,9 +242,11 @@ fn parse_lookup(text: &str) -> Option<Vec<[f64; 2]>> {
 
 pub struct Editor {
     page: adw::PreferencesPage,
+    top: adw::PreferencesGroup,
     profile: Rc<RefCell<Profile>>,
     changed: Changed,
     refreshing: Cell<bool>,
+    header: RefCell<Option<gtk::Widget>>,
     sensitivity: adw::SpinRow,
     acceleration: adw::PreferencesGroup,
     mode: adw::ComboRow,
@@ -243,9 +267,11 @@ impl Editor {
         let caps: Vec<&str> = CAP_MODES.iter().map(|m| cap_mode_label(*m)).collect();
         let editor = Rc::new(Self {
             page: adw::PreferencesPage::new(),
+            top: adw::PreferencesGroup::builder().visible(false).build(),
             profile,
             changed,
             refreshing: Cell::new(false),
+            header: RefCell::new(None),
             sensitivity: spin("Sens Multiplier", "Multiplies every movement", (0.01, 20.0), 0.05, 2),
             acceleration: adw::PreferencesGroup::builder().title("Acceleration").build(),
             mode: combo("Accel Type", &modes),
@@ -271,7 +297,21 @@ impl Editor {
         &self.page
     }
 
+    /// Puts `widget` above the controls, scrolling with them, or takes it
+    /// out again with `None`.
+    pub fn set_header(&self, widget: Option<&gtk::Widget>) {
+        if let Some(old) = self.header.take() {
+            self.top.remove(&old);
+        }
+        if let Some(widget) = widget {
+            self.top.add(widget);
+            self.header.replace(Some(widget.clone()));
+        }
+        self.top.set_visible(widget.is_some());
+    }
+
     fn build(self: &Rc<Self>) {
+        self.page.add(&self.top);
         let basics = adw::PreferencesGroup::new();
         basics.add(&self.sensitivity);
         self.page.add(&basics);

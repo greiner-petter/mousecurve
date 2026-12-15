@@ -163,3 +163,22 @@ fn range_weight_scales_the_effect() {
     let curve = Curve::new(&AccelArgs { acceleration: 0.05, cap: Vec2::new(0.0, 0.0), ..args(Mode::Classic, false) });
     assert_close(curve.weighted_sensitivity(10.0, 0.5), 1.25, 1e-12);
 }
+
+/// Raw Accel 1.5's Motivity sigmoid, written the way that version wrote it.
+fn motivity_1_5(x: f64, growth_rate: f64, motivity: f64, midpoint: f64) -> f64 {
+    let accel = growth_rate.exp();
+    let motivity = 2.0 * motivity.ln();
+    let denominator = (accel * (midpoint.ln() - x.ln())).exp() + 1.0;
+    (motivity / denominator - motivity / 2.0).exp()
+}
+
+#[test]
+fn motivity_matches_raw_accel_1_5() {
+    for (growth_rate, motivity, midpoint) in [(1.0, 1.5, 5.0), (0.3, 2.2, 12.0), (-0.5, 1.2, 3.0)] {
+        let curve = Curve::new(&AccelArgs { growth_rate, motivity, midpoint, ..args(Mode::Motivity, false) });
+        for x in [0.5, 2.0, 5.0, 9.0, 40.0] {
+            let expected = motivity_1_5(x, growth_rate, motivity, midpoint);
+            assert!((curve.sensitivity(x) - expected).abs() < 1e-9, "x={x}: {} vs {expected}", curve.sensitivity(x));
+        }
+    }
+}

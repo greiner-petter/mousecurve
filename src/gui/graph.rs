@@ -53,6 +53,9 @@ const GRID_LINES: u32 = 5;
 const VERTICAL_CURVE_COLOR: (f64, f64, f64) = (0.9, 0.38, 0.0);
 /// How long the dot stays after the mouse stops.
 const DOT_LINGER: Duration = Duration::from_millis(1200);
+const SIDE_BY_SIDE_HEIGHT: i32 = 220;
+/// Height over width of the plot when it sits above the controls.
+const STACKED_ASPECT: f64 = 0.8;
 
 pub struct Graph {
     root: gtk::Box,
@@ -62,6 +65,7 @@ pub struct Graph {
     speed_range: Cell<f64>,
     live: Cell<Option<(f64, Instant)>>,
     fading: Cell<bool>,
+    stacked: Cell<bool>,
 }
 
 struct Plot {
@@ -129,6 +133,7 @@ impl Graph {
             speed_range: Cell::new(DEFAULT_SPEED_RANGE),
             live: Cell::new(None),
             fading: Cell::new(false),
+            stacked: Cell::new(false),
         });
 
         let mut first: Option<gtk::ToggleButton> = None;
@@ -150,6 +155,21 @@ impl Graph {
             switcher.append(&button);
         }
 
+        // Stacked, the plot's height follows its width so it stays close to
+        // square instead of getting squeezed.
+        let weak = Rc::downgrade(&graph);
+        graph.area.connect_resize(move |area, width, _| {
+            let Some(graph) = weak.upgrade() else { return };
+            let wanted = if graph.stacked.get() {
+                (f64::from(width) * STACKED_ASPECT) as i32
+            } else {
+                SIDE_BY_SIDE_HEIGHT
+            };
+            if area.content_height() != wanted {
+                let area = area.clone();
+                glib::idle_add_local_once(move || area.set_content_height(wanted));
+            }
+        });
         let weak = Rc::downgrade(&graph);
         graph.area.set_draw_func(move |area, cr, width, height| {
             if let Some(graph) = weak.upgrade() {
@@ -161,6 +181,16 @@ impl Graph {
 
     pub fn widget(&self) -> &gtk::Box {
         &self.root
+    }
+
+    /// Whether the graph sits above the controls rather than beside them.
+    pub fn set_stacked(&self, stacked: bool) {
+        self.stacked.set(stacked);
+        self.area.set_vexpand(!stacked);
+        if !stacked {
+            self.area.set_content_height(SIDE_BY_SIDE_HEIGHT);
+        }
+        self.area.queue_resize();
     }
 
     pub fn redraw(&self) {
