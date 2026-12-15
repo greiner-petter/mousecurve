@@ -37,6 +37,8 @@ package() {
   install -Dm644 packaging/70-mousecurve.rules "$pkgdir/usr/lib/udev/rules.d/70-mousecurve.rules"
   install -Dm644 packaging/mousecurve-modules.conf "$pkgdir/usr/lib/modules-load.d/mousecurve.conf"
   install -Dm644 packaging/mousecurved.service "$pkgdir/usr/lib/systemd/user/mousecurved.service"
+  install -dm755 "$pkgdir/usr/lib/systemd/user/default.target.wants"
+  ln -s ../mousecurved.service "$pkgdir/usr/lib/systemd/user/default.target.wants/mousecurved.service"
   install -Dm644 packaging/net.greinerpetter.mousecurve.service "$pkgdir/usr/share/dbus-1/services/net.greinerpetter.mousecurve.service"
   install -Dm644 packaging/net.greinerpetter.mousecurve.desktop "$pkgdir/usr/share/applications/net.greinerpetter.mousecurve.desktop"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"

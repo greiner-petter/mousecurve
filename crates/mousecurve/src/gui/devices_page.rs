@@ -25,7 +25,7 @@ impl DevicesPage {
     pub fn new(document: Rc<RefCell<Document>>, changed: Changed) -> Rc<Self> {
         let page = adw::PreferencesPage::new();
         let engine = group("Engine");
-        let autostart_row = switch_row("Start at login", "Run the engine whenever you log in");
+        let autostart_row = switch_row("Accelerate mice", "Turn off to stop the engine, also at future logins");
         autostart_row.set_active(autostart::is_enabled());
         autostart_row.connect_active_notify(|row| {
             if !autostart::set_enabled(row.is_active()) {

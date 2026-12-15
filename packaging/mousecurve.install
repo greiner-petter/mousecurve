@@ -2,7 +2,7 @@ post_install() {
   modprobe uinput 2>/dev/null || true
   udevadm trigger --action=change --subsystem-match=misc --sysname-match=uinput
   udevadm trigger --action=change --subsystem-match=input
-  echo "Open mousecurve, or run: systemctl --user enable --now mousecurved"
+  echo "mousecurve starts at every login. To start it now, open mousecurve or run: systemctl --user start mousecurved"
 }
 
 post_upgrade() {
