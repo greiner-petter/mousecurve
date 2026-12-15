@@ -1,0 +1,5 @@
+/mousecurve/
+/src/
+/pkg/
+*.pkg.tar.*
+*.log

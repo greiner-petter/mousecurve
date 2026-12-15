@@ -1,0 +1,55 @@
+pkgname=mousecurve-git
+pkgver=0.1.0.r0.g0000000
+pkgrel=1
+pkgdesc='Userspace mouse acceleration with Raw Accel compatible curves (local development build)'
+arch=('x86_64' 'aarch64')
+url='https://github.com/greiner-petter/mousecurve'
+license=('MIT')
+depends=('gtk4' 'libadwaita' 'systemd-libs' 'dbus')
+makedepends=('cargo' 'git')
+provides=('mousecurve')
+conflicts=('mousecurve')
+install=mousecurve.install
+source=("mousecurve::git+file://$startdir/../..")
+sha256sums=('SKIP')
+
+pkgver() {
+  cd mousecurve
+  printf '%s.r%s.g%s' \
+    "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)" \
+    "$(git rev-list --count HEAD)" \
+    "$(git rev-parse --short=7 HEAD)"
+}
+
+prepare() {
+  cd mousecurve
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd mousecurve
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+check() {
+  cd mousecurve
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --frozen --release
+}
+
+package() {
+  cd mousecurve
+  install -Dm755 target/release/mousecurved "$pkgdir/usr/bin/mousecurved"
+  install -Dm755 target/release/mousecurve "$pkgdir/usr/bin/mousecurve"
+  install -Dm644 packaging/70-mousecurve.rules "$pkgdir/usr/lib/udev/rules.d/70-mousecurve.rules"
+  install -Dm644 packaging/mousecurve-modules.conf "$pkgdir/usr/lib/modules-load.d/mousecurve.conf"
+  install -Dm644 packaging/mousecurved.service "$pkgdir/usr/lib/systemd/user/mousecurved.service"
+  install -dm755 "$pkgdir/usr/lib/systemd/user/default.target.wants"
+  ln -s ../mousecurved.service "$pkgdir/usr/lib/systemd/user/default.target.wants/mousecurved.service"
+  install -Dm644 packaging/net.greinerpetter.mousecurve.service "$pkgdir/usr/share/dbus-1/services/net.greinerpetter.mousecurve.service"
+  install -Dm644 packaging/net.greinerpetter.mousecurve.desktop "$pkgdir/usr/share/applications/net.greinerpetter.mousecurve.desktop"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
