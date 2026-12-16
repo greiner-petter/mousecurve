@@ -1,5 +1,5 @@
 use crate::accel::AccelArgs;
-use crate::accel::float::{exponent_of, lerp, times_power_of_two};
+use crate::accel::float::{exponent_of, times_power_of_two};
 
 const SHARPNESS_FOR_LINEAR_CLAMP: f64 = 16.0;
 
@@ -63,10 +63,6 @@ struct ExponentRange {
 }
 
 impl ExponentRange {
-    const fn len(self) -> usize {
-        ((self.stop - self.start) * self.steps + 1) as usize
-    }
-
     fn points(self) -> impl Iterator<Item = f64> {
         (0..self.stop - self.start)
             .flat_map(move |e| {
@@ -77,46 +73,63 @@ impl ExponentRange {
     }
 }
 
-const TABLE_RANGE: ExponentRange = ExponentRange { start: -3, stop: 9, steps: 8 };
-const PARTITIONS_PER_POINT: i32 = 2;
+/// 16 points per doubling of speed (Raw Accel uses 8).
+const TABLE_RANGE: ExponentRange = ExponentRange { start: -3, stop: 9, steps: 16 };
 
+/// Gain mode needs the integral of the sensitivity (the output speed).
+/// Like Raw Accel, it is precomputed at points spaced evenly per doubling of
+/// speed. Between points Raw Accel interpolates linearly, which makes the gain
+/// (the slope) jump at every point. Here each point also keeps the exact
+/// slope, and cubic Hermite interpolation uses it, so the gain is continuous.
 #[derive(Clone, Debug)]
 pub struct SynchronousGain {
-    velocities: Vec<f32>,
-    first_speed: f64,
+    speeds: Vec<f64>,
+    velocities: Vec<f64>,
+    slopes: Vec<f64>,
 }
 
 impl SynchronousGain {
     pub fn new(args: &AccelArgs) -> Self {
-        let sensitivity = SynchronousLegacy::new(args);
+        let curve = SynchronousLegacy::new(args);
+        let sensitivity = |x: f64| curve.sensitivity(x.max(f64::MIN_POSITIVE));
+        let speeds: Vec<f64> = TABLE_RANGE.points().collect();
+        let slopes: Vec<f64> = speeds.iter().map(|&x| sensitivity(x)).collect();
         let mut integral = 0.0;
         let mut previous = 0.0;
-        let velocities = TABLE_RANGE
-            .points()
-            .map(|x| {
-                let interval = (x - previous) / f64::from(PARTITIONS_PER_POINT);
-                for i in 1..=PARTITIONS_PER_POINT {
-                    integral += sensitivity.sensitivity(previous + f64::from(i) * interval) * interval;
-                }
+        let velocities = speeds
+            .iter()
+            .map(|&x| {
+                // Simpson's rule over each interval.
+                let middle = (previous + x) / 2.0;
+                integral += (x - previous) / 6.0 * (sensitivity(previous) + 4.0 * sensitivity(middle) + sensitivity(x));
                 previous = x;
-                integral as f32
+                integral
             })
             .collect();
-        Self { velocities, first_speed: times_power_of_two(1.0, TABLE_RANGE.start) }
+        Self { speeds, velocities, slopes }
     }
 
     pub fn sensitivity(&self, x: f64) -> f64 {
         let range = TABLE_RANGE;
-        let e = exponent_of(x).min(range.stop - 1);
-        if e >= range.start {
-            let whole = f64::from(e - range.start);
-            let fraction = times_power_of_two(x, -e) - 1.0;
-            let position = f64::from(range.steps) * (whole + fraction);
-            let index = (position as usize).min(range.len() - 2);
-            let velocity =
-                lerp(f64::from(self.velocities[index]), f64::from(self.velocities[index + 1]), position - index as f64);
-            return velocity / x;
+        let last = self.speeds.len() - 1;
+        if x <= self.speeds[0] {
+            return self.velocities[0] / self.speeds[0];
         }
-        f64::from(self.velocities[0]) / self.first_speed
+        if x >= self.speeds[last] {
+            return (self.velocities[last] + self.slopes[last] * (x - self.speeds[last])) / x;
+        }
+        let e = exponent_of(x);
+        let whole = f64::from(e - range.start);
+        let fraction = times_power_of_two(x, -e) - 1.0;
+        let index = ((f64::from(range.steps) * (whole + fraction)) as usize).min(last - 1);
+        let (x0, x1) = (self.speeds[index], self.speeds[index + 1]);
+        let h = x1 - x0;
+        let t = (x - x0) / h;
+        let (t2, t3) = (t * t, t * t * t);
+        let velocity = (2.0 * t3 - 3.0 * t2 + 1.0) * self.velocities[index]
+            + (t3 - 2.0 * t2 + t) * h * self.slopes[index]
+            + (-2.0 * t3 + 3.0 * t2) * self.velocities[index + 1]
+            + (t3 - t2) * h * self.slopes[index + 1];
+        velocity / x
     }
 }
