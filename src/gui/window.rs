@@ -548,7 +548,7 @@ impl Window {
                 self.engine.set(Engine::Running);
                 *self.status.borrow_mut() = status;
                 if mice_changed {
-                    self.desktop_accelerates.set(self.desktop.accelerates(&self.status.borrow().mice));
+                    self.desktop_accelerates.set(self.desktop.accelerates());
                 }
                 self.update_banner();
             }
@@ -591,10 +591,9 @@ impl Window {
                 }
             }
             BannerAction::FlattenDesktop => {
-                let mice = self.status.borrow().mice.clone();
-                match self.desktop.make_flat(&mice) {
+                match self.desktop.make_flat() {
                     Ok(()) => {
-                        self.desktop_accelerates.set(self.desktop.accelerates(&mice));
+                        self.desktop_accelerates.set(self.desktop.accelerates());
                         self.update_banner();
                     }
                     Err(error) => self.report(&error),

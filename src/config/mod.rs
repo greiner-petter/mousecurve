@@ -8,7 +8,6 @@
 //!         Gaming.toml
 //! ```
 
-mod legacy;
 pub mod profiles;
 pub mod rawaccel;
 mod settings;
@@ -52,11 +51,10 @@ impl Paths {
     }
 }
 
-/// Makes sure there is a profile to use: converts settings from mousecurve
-/// 0.1 and creates the Default profile on first run.
+/// Makes sure there is a profile to use: creates the Default profile on
+/// first run.
 pub fn prepare(paths: &Paths) -> anyhow::Result<()> {
     fs::create_dir_all(&paths.profiles).with_context(|| format!("creating {}", paths.profiles.display()))?;
-    legacy::migrate(paths)?;
     if profiles::list(&paths.profiles)?.is_empty() {
         let profile = Profile::default();
         profiles::save(&paths.profiles, &profile)?;
