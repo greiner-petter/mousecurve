@@ -6,7 +6,7 @@ use gtk::prelude::*;
 use mousecurve::ipc::{self, Message};
 use std::time::Duration;
 
-const RETRY: Duration = Duration::from_secs(2);
+const RETRY: Duration = Duration::from_millis(500);
 
 /// Calls `on_message` with every message from the engine, and with `None`
 /// whenever the engine can not be reached.

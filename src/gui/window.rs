@@ -155,6 +155,9 @@ impl Window {
         toolbar.add_top_bar(&self.banner);
         toolbar.set_content(Some(&self.toasts));
         self.window.set_content(Some(&toolbar));
+        if super::DEVELOPMENT {
+            self.window.add_css_class("devel");
+        }
 
         let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
             adw::BreakpointConditionLengthType::MaxWidth,
@@ -539,6 +542,7 @@ impl Window {
     fn engine_message(&self, message: Option<Message>) {
         match message {
             Some(Message::Speed(speed)) => self.graph.show_live_speed(speed),
+            Some(Message::SteppedAside) => {}
             Some(Message::Status(status)) => {
                 let mice_changed = status.mice != self.status.borrow().mice || self.engine.get() != Engine::Running;
                 self.engine.set(Engine::Running);

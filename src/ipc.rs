@@ -1,6 +1,11 @@
 //! What the engine tells an open window, one JSON object per line on a Unix
-//! socket in the user's runtime directory. Nothing flows the other way:
-//! the window changes settings by writing files.
+//! socket in the user's runtime directory. Windows send nothing back: they
+//! change settings by writing files.
+//!
+//! The one exception is a newly started engine, for example a development
+//! build: it sends [`STEP_ASIDE`], and the running engine lets go of every
+//! mouse, answers [`Message::SteppedAside`] and takes over again as soon as
+//! the newcomer's connection closes.
 
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -12,6 +17,8 @@ pub fn socket_path() -> Option<PathBuf> {
         .map(|directory| directory.join("mousecurve.sock"))
 }
 
+pub const STEP_ASIDE: &str = "step_aside\n";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Message {
@@ -19,6 +26,8 @@ pub enum Message {
     /// The latest input speed in counts per millisecond, sent at most about
     /// sixty times a second while the mouse moves.
     Speed(f64),
+    /// The answer to [`STEP_ASIDE`].
+    SteppedAside,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

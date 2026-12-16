@@ -16,11 +16,12 @@ use mousecurve::accel::Profile;
 use mousecurve::config::{self, Paths, Settings};
 use mousecurve::ipc::{self, Message, Status};
 use poller::Poller;
-use server::Server;
+use server::{Request, Server};
 use std::collections::HashMap;
 use std::io;
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
-use std::path::Path;
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use watcher::Watcher;
 
@@ -30,7 +31,13 @@ const MONITOR_TOKEN: u64 = 0;
 const WATCHER_TOKEN: u64 = 1;
 const SERVER_TOKEN: u64 = 2;
 const SIGNAL_TOKEN: u64 = 3;
-const FIRST_MOUSE_TOKEN: u64 = 16;
+const SUCCESSOR_TOKEN: u64 = 4;
+/// Mice and windows share the tokens from here up.
+const FIRST_TOKEN: u64 = 16;
+
+/// How long to wait for a successor's socket to go away after it stopped.
+const REBIND_ATTEMPTS: u32 = 40;
+const REBIND_INTERVAL: Duration = Duration::from_millis(50);
 
 pub fn run() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -38,11 +45,23 @@ pub fn run() -> anyhow::Result<()> {
     config::prepare(&paths)?;
     info!("following {}", paths.directory.display());
     let socket = ipc::socket_path().context("XDG_RUNTIME_DIR is not set")?;
+    let (server, predecessor) = match Server::bind(&socket).context("opening the socket for windows")? {
+        Some(server) => (server, None),
+        None => {
+            info!("asking the running engine to step aside");
+            let predecessor = server::ask_to_step_aside(&socket).context("taking over from the running engine")?;
+            let server = Server::bind(&socket)?.context("the running engine kept its socket")?;
+            (server, Some(predecessor))
+        }
+    };
     let mut engine = Engine {
         poller: Poller::new()?,
         monitor: Monitor::new().context("watching for mice")?,
         watcher: Watcher::new(&[&paths.directory, &paths.profiles]).context("watching the settings")?,
-        server: Server::bind(socket).context("opening the socket for windows")?,
+        server: Some(server),
+        socket,
+        _predecessor: predecessor,
+        successor: None,
         signals: termination_signals()?,
         paths,
         settings: Settings::default(),
@@ -50,7 +69,7 @@ pub fn run() -> anyhow::Result<()> {
         problem: String::new(),
         status: Status::default(),
         mice: HashMap::new(),
-        next_token: FIRST_MOUSE_TOKEN,
+        next_token: FIRST_TOKEN,
         last_speed: Instant::now(),
     };
     engine.run().context("the input loop stopped")
@@ -79,7 +98,14 @@ struct Engine {
     poller: Poller,
     monitor: Monitor,
     watcher: Watcher,
-    server: Server,
+    /// None while a newer engine has the mice.
+    server: Option<Server>,
+    socket: PathBuf,
+    /// The engine this one took over from. It takes the mice back once this
+    /// connection closes, which happens however this process ends.
+    _predecessor: Option<UnixStream>,
+    /// The newer engine this one stepped aside for, while it runs.
+    successor: Option<UnixStream>,
     signals: OwnedFd,
     paths: Paths,
     settings: Settings,
@@ -95,13 +121,12 @@ impl Engine {
     fn run(&mut self) -> io::Result<()> {
         self.poller.add(self.monitor.as_raw_fd(), MONITOR_TOKEN)?;
         self.poller.add(self.watcher.as_raw_fd(), WATCHER_TOKEN)?;
-        self.poller.add(self.server.as_raw_fd(), SERVER_TOKEN)?;
+        if let Some(server) = &self.server {
+            self.poller.add(server.as_raw_fd(), SERVER_TOKEN)?;
+        }
         self.poller.add(self.signals.as_raw_fd(), SIGNAL_TOKEN)?;
         self.reload();
-        for node in discovery::present_mice()? {
-            self.add(&node);
-        }
-        self.publish();
+        self.add_present_mice()?;
         let mut ready = Vec::new();
         loop {
             self.poller.wait(&mut ready)?;
@@ -112,18 +137,93 @@ impl Engine {
                         self.watcher.drain();
                         self.reload();
                     }
-                    SERVER_TOKEN => self.server.accept(&Message::Status(self.status.clone())),
+                    SERVER_TOKEN => self.accept(),
                     SIGNAL_TOKEN => {
                         info!("stopping");
                         return Ok(());
                     }
+                    SUCCESSOR_TOKEN => self.resume()?,
+                    token if self.server.as_ref().is_some_and(|server| server.owns(token)) => self.read(token)?,
                     token => self.pump(token),
                 }
             }
         }
     }
 
+    fn add_present_mice(&mut self) -> io::Result<()> {
+        for node in discovery::present_mice()? {
+            self.add(&node);
+        }
+        self.publish();
+        Ok(())
+    }
+
+    fn accept(&mut self) {
+        let Some(server) = &mut self.server else { return };
+        let next_token = &mut self.next_token;
+        let accepted = server.accept(&Message::Status(self.status.clone()), || {
+            *next_token += 1;
+            *next_token - 1
+        });
+        for (token, fd) in accepted {
+            if let Err(error) = self.poller.add(fd, token) {
+                warn!("could not watch a window: {error}");
+            }
+        }
+    }
+
+    fn read(&mut self, token: u64) -> io::Result<()> {
+        let Some(server) = &mut self.server else { return Ok(()) };
+        match server.read(token) {
+            Request::None => Ok(()),
+            Request::StepAside(successor) => self.step_aside(successor),
+        }
+    }
+
+    /// Lets go of every mouse and the socket for a newer engine, until it stops.
+    fn step_aside(&mut self, mut successor: UnixStream) -> io::Result<()> {
+        info!("stepping aside for a newer engine");
+        for token in self.mice.keys().copied().collect::<Vec<_>>() {
+            self.remove(token);
+        }
+        // Dropping the server closes every window; they find the new engine.
+        self.server = None;
+        self.status = Status::default();
+        std::io::Write::write_all(&mut successor, Message::SteppedAside.to_line().as_bytes())?;
+        // It was watched as a window until now.
+        self.poller.remove(successor.as_raw_fd())?;
+        self.poller.add(successor.as_raw_fd(), SUCCESSOR_TOKEN)?;
+        self.successor = Some(successor);
+        Ok(())
+    }
+
+    /// Takes the mice back once the newer engine stopped.
+    fn resume(&mut self) -> io::Result<()> {
+        if let Some(successor) = self.successor.take() {
+            self.poller.remove(successor.as_raw_fd())?;
+        }
+        let mut attempts = 0;
+        let server = loop {
+            match Server::bind(&self.socket)? {
+                Some(server) => break server,
+                None if attempts < REBIND_ATTEMPTS => {
+                    attempts += 1;
+                    std::thread::sleep(REBIND_INTERVAL);
+                }
+                None => return Err(io::Error::other("another engine took the socket")),
+            }
+        };
+        self.poller.add(server.as_raw_fd(), SERVER_TOKEN)?;
+        self.server = Some(server);
+        info!("taking the mice back");
+        self.add_present_mice()
+    }
+
     fn handle_changes(&mut self) {
+        if self.successor.is_some() {
+            drop(self.monitor.changes());
+            return;
+        }
         for change in self.monitor.changes() {
             match change {
                 Change::Added(node) => self.add(&node),
@@ -144,11 +244,12 @@ impl Engine {
             return;
         }
         if let Some(speed) = latest
-            && self.server.has_clients()
+            && let Some(server) = &mut self.server
+            && server.has_clients()
             && self.last_speed.elapsed() >= SPEED_INTERVAL
         {
             self.last_speed = Instant::now();
-            self.server.broadcast(&Message::Speed(speed));
+            server.broadcast(&Message::Speed(speed));
         }
     }
 
@@ -235,7 +336,9 @@ impl Engine {
         let status = Status { profile: self.profile.name.clone(), problem: self.problem.clone(), mice };
         if status != self.status {
             self.status = status;
-            self.server.broadcast(&Message::Status(self.status.clone()));
+            if let Some(server) = &mut self.server {
+                server.broadcast(&Message::Status(self.status.clone()));
+            }
         }
     }
 }
