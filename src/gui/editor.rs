@@ -1,5 +1,6 @@
 //! The controls for the active profile. Everything applies as you change it.
 
+use super::info::{self, Info};
 use adw::prelude::*;
 use mousecurve::accel::{AccelArgs, CapMode, Mode, NORMALIZED_DPI, Profile};
 use std::cell::{Cell, RefCell};
@@ -22,12 +23,15 @@ struct ProfileField {
     write: fn(&mut Profile, f64),
 }
 
-fn spin(title: &str, subtitle: &str, range: (f64, f64), step: f64, digits: u32) -> adw::SpinRow {
+/// A number row. `info`, when not empty, goes behind an (i) button.
+fn spin(title: &str, info: &str, range: (f64, f64), step: f64, digits: u32) -> adw::SpinRow {
     let row = adw::SpinRow::with_range(range.0, range.1, step);
     row.set_title(title);
-    row.set_subtitle(subtitle);
     row.set_digits(digits);
     row.set_numeric(true);
+    if !info.is_empty() {
+        info::add(&row, info);
+    }
     row
 }
 
@@ -55,20 +59,20 @@ fn mode_label(mode: Mode) -> &'static str {
         Mode::Motivity => "Motivity (Legacy)",
         Mode::Power => "Power",
         Mode::Jump => "Jump",
-        Mode::Lookup => "LUT",
+        Mode::Lookup => "Lookup Table",
     }
 }
 
 fn mode_description(mode: Mode) -> &'static str {
     match mode {
-        Mode::NoAccel => "The pointer always moves at the same rate as your hand",
-        Mode::Classic => "Sensitivity rises steadily the faster you move",
-        Mode::Natural => "Rises quickly, then levels off at a limit",
-        Mode::Synchronous => "Slower below a chosen speed, faster above it",
-        Mode::Motivity => "Raw Accel's older S-curve, now part of Synchronous",
-        Mode::Power => "Sensitivity follows a power of your speed",
-        Mode::Jump => "Switches to another sensitivity at a chosen speed",
-        Mode::Lookup => "Follows the points of a lookup table",
+        Mode::NoAccel => "The pointer moves at the same rate as your hand, however fast you move.",
+        Mode::Classic => "Sensitivity rises steadily the faster you move.",
+        Mode::Natural => "Sensitivity rises quickly, then levels off at a limit.",
+        Mode::Synchronous => "Slower below the sync speed, faster above it.",
+        Mode::Motivity => "The older form of Synchronous, with its original settings.",
+        Mode::Power => "Sensitivity follows a power of your speed.",
+        Mode::Jump => "Sensitivity switches to another value at a set speed.",
+        Mode::Lookup => "Sensitivity follows points you enter.",
     }
 }
 
@@ -85,109 +89,109 @@ fn cap_mode_label(mode: CapMode) -> &'static str {
 fn curve_fields() -> Vec<CurveField> {
     vec![
         CurveField {
-            row: spin("Acceleration", "How quickly sensitivity rises", (0.0, 10.0), 0.001, 4),
+            row: spin("Acceleration", "How quickly sensitivity rises with speed.", (0.0, 10.0), 0.001, 4),
             read: |a| a.acceleration,
             write: |a, v| a.acceleration = v,
             shown: |a| a.mode == Mode::Classic,
         },
         CurveField {
-            row: spin("Power", "2 rises in a straight line, higher bends upward", (1.0, 10.0), 0.05, 2),
+            row: spin("Power", "The shape of the rise. 2 is a straight line, higher bends upward.", (1.0, 10.0), 0.05, 2),
             read: |a| a.exponent_classic,
             write: |a, v| a.exponent_classic = v,
             shown: |a| a.mode == Mode::Classic,
         },
         CurveField {
-            row: spin("Scale", "Higher reaches full speed sooner", (0.0, 100.0), 0.01, 3),
+            row: spin("Scale", "Higher reaches high sensitivity at lower speeds.", (0.0, 100.0), 0.01, 3),
             read: |a| a.scale,
             write: |a, v| a.scale = v,
             shown: |a| a.mode == Mode::Power,
         },
         CurveField {
-            row: spin("Exponent", "How strongly speed raises sensitivity", (0.0, 1.0), 0.005, 3),
+            row: spin("Exponent", "How strongly speed raises sensitivity.", (0.0, 1.0), 0.005, 3),
             read: |a| a.exponent_power,
             write: |a, v| a.exponent_power = v,
             shown: |a| a.mode == Mode::Power,
         },
         CurveField {
-            row: spin("Decay Rate", "How quickly the limit is reached", (0.0, 10.0), 0.005, 3),
+            row: spin("Decay Rate", "How quickly sensitivity approaches the limit.", (0.0, 10.0), 0.005, 3),
             read: |a| a.decay_rate,
             write: |a, v| a.decay_rate = v,
             shown: |a| a.mode == Mode::Natural,
         },
         CurveField {
-            row: spin("Gamma", "Steepness around the sync speed", (0.0, 10.0), 0.05, 2),
+            row: spin("Gamma", "How sharply sensitivity changes around the sync speed.", (0.0, 10.0), 0.05, 2),
             read: |a| a.gamma,
             write: |a, v| a.gamma = v,
             shown: |a| a.mode == Mode::Synchronous,
         },
         CurveField {
-            row: spin("Smooth", "0 is a hard step", (0.0, 1.0), 0.01, 2),
+            row: spin("Smoothness", "0 is a hard step, 1 is fully gradual.", (0.0, 1.0), 0.01, 2),
             read: |a| a.smooth,
             write: |a, v| a.smooth = v,
             shown: |a| matches!(a.mode, Mode::Jump | Mode::Synchronous),
         },
         CurveField {
-            row: spin("Growth Rate", "Steepness around the midpoint", (-10.0, 10.0), 0.05, 2),
+            row: spin("Growth Rate", "How sharply sensitivity changes around the midpoint.", (-10.0, 10.0), 0.05, 2),
             read: |a| a.growth_rate,
             write: |a, v| a.growth_rate = v,
             shown: |a| a.mode == Mode::Motivity,
         },
         CurveField {
-            row: spin("Motivity", "Ratio between the highest and lowest sensitivity", (1.0, 100.0), 0.05, 2),
+            row: spin("Motivity", "The ratio between the highest and the lowest sensitivity.", (1.0, 100.0), 0.05, 2),
             read: |a| a.motivity,
             write: |a, v| a.motivity = v,
             shown: |a| matches!(a.mode, Mode::Synchronous | Mode::Motivity),
         },
         CurveField {
-            row: spin("Sync Speed", "Input speed that keeps a sensitivity of 1× (counts/ms)", (0.0, 1000.0), 0.1, 2),
+            row: spin("Sync Speed", "The speed where sensitivity is 1×, in counts per millisecond.", (0.0, 1000.0), 0.1, 2),
             read: |a| a.sync_speed,
             write: |a, v| a.sync_speed = v,
             shown: |a| a.mode == Mode::Synchronous,
         },
         CurveField {
-            row: spin("Midpoint", "Input speed that keeps a sensitivity of 1× (counts/ms)", (0.01, 1000.0), 0.1, 2),
+            row: spin("Midpoint", "The speed where sensitivity is 1×, in counts per millisecond.", (0.01, 1000.0), 0.1, 2),
             read: |a| a.midpoint,
             write: |a, v| a.midpoint = v,
             shown: |a| a.mode == Mode::Motivity,
         },
         CurveField {
-            row: spin("Input Jump", "Input speed where the jump happens (counts/ms)", (0.0, 1000.0), 0.1, 2),
+            row: spin("Jump Speed", "In counts per millisecond.", (0.0, 1000.0), 0.1, 2),
             read: |a| a.cap.x,
             write: |a, v| a.cap.x = v,
             shown: |a| a.mode == Mode::Jump,
         },
         CurveField {
-            row: spin("Output Jump", "Sensitivity after the jump", (0.0, 100.0), 0.01, 3),
+            row: spin("Jump Sensitivity", "The sensitivity above the jump speed.", (0.0, 100.0), 0.01, 3),
             read: |a| a.cap.y,
             write: |a, v| a.cap.y = v,
             shown: |a| a.mode == Mode::Jump,
         },
         CurveField {
-            row: spin("Input Offset", "Speed below which nothing accelerates", (0.0, 1000.0), 0.1, 2),
+            row: spin("Speed Offset", "Below this speed nothing accelerates. In counts per millisecond.", (0.0, 1000.0), 0.1, 2),
             read: |a| a.input_offset,
             write: |a, v| a.input_offset = v,
             shown: |a| matches!(a.mode, Mode::Classic | Mode::Natural),
         },
         CurveField {
-            row: spin("Limit", "The highest sensitivity", (1.0, 100.0), 0.05, 2),
+            row: spin("Limit", "The highest sensitivity.", (1.0, 100.0), 0.05, 2),
             read: |a| a.limit,
             write: |a, v| a.limit = v,
             shown: |a| a.mode == Mode::Natural,
         },
         CurveField {
-            row: spin("Output Offset", "Sensitivity added at the slowest speeds", (0.0, 100.0), 0.01, 3),
+            row: spin("Sensitivity Offset", "Added to the sensitivity at every speed.", (0.0, 100.0), 0.01, 3),
             read: |a| a.output_offset,
             write: |a, v| a.output_offset = v,
             shown: |a| a.mode == Mode::Power,
         },
         CurveField {
-            row: spin("Cap: Input", "Input speed where the curve stops rising (counts/ms)", (0.0, 1000.0), 0.1, 2),
+            row: spin("Cap Speed", "The speed where the curve stops rising, in counts per millisecond.", (0.0, 1000.0), 0.1, 2),
             read: |a| a.cap.x,
             write: |a, v| a.cap.x = v,
             shown: |a| has_cap(a) && a.cap_mode != CapMode::Output,
         },
         CurveField {
-            row: spin("Cap: Output", "Highest sensitivity, 0 for no cap", (0.0, 100.0), 0.01, 3),
+            row: spin("Cap Sensitivity", "The highest sensitivity. 0 means no cap.", (0.0, 100.0), 0.01, 3),
             read: |a| a.cap.y,
             write: |a, v| a.cap.y = v,
             shown: |a| has_cap(a) && a.cap_mode != CapMode::Input,
@@ -198,27 +202,27 @@ fn curve_fields() -> Vec<CurveField> {
 fn advanced_fields() -> Vec<ProfileField> {
     vec![
         ProfileField {
-            row: spin("Y/X Ratio", "Vertical sensitivity compared to horizontal", (0.01, 100.0), 0.01, 2),
+            row: spin("Vertical Ratio", "Vertical sensitivity relative to horizontal.", (0.01, 100.0), 0.01, 2),
             read: |p| p.yx_ratio,
             write: |p, v| p.yx_ratio = v,
         },
         ProfileField {
-            row: spin("Rotation", "Degrees, corrects a tilted grip", (-180.0, 180.0), 0.5, 1),
+            row: spin("Rotation", "In degrees. Corrects a tilted grip.", (-180.0, 180.0), 0.5, 1),
             read: |p| p.rotation_degrees,
             write: |p, v| p.rotation_degrees = v,
         },
         ProfileField {
-            row: spin("Angle Snapping", "Degrees around the axes that snap to them", (0.0, 45.0), 0.5, 1),
+            row: spin("Angle Snapping", "Movement within this many degrees of an axis snaps to it.", (0.0, 45.0), 0.5, 1),
             read: |p| p.snap_degrees,
             write: |p, v| p.snap_degrees = v,
         },
         ProfileField {
-            row: spin("Input Smoothing", "Half-life in milliseconds, 0 for none", (0.0, 1000.0), 0.5, 1),
+            row: spin("Speed Smoothing", "Averages speed over time. The half-life in milliseconds, 0 is off.", (0.0, 1000.0), 0.5, 1),
             read: |p| p.speed.input_smooth_halflife,
             write: |p, v| p.speed.input_smooth_halflife = v,
         },
         ProfileField {
-            row: spin("Input Speed Cap", "Faster input counts as this speed, 0 for none", (0.0, 1000.0), 0.5, 1),
+            row: spin("Speed Limit", "Faster movement counts as this speed, in counts per millisecond. 0 is off.", (0.0, 1000.0), 0.5, 1),
             read: |p| p.speed_max,
             write: |p, v| p.speed_max = v,
         },
@@ -227,31 +231,31 @@ fn advanced_fields() -> Vec<ProfileField> {
 
 const ANISOTROPY_FIELDS: usize = 5;
 
-/// Raw Accel's anisotropy: horizontal and vertical motion treated differently.
+/// Horizontal and vertical motion treated differently.
 fn anisotropy_fields() -> Vec<ProfileField> {
     vec![
         ProfileField {
-            row: spin("Domain X", "How much horizontal motion counts toward speed", (0.01, 100.0), 0.05, 2),
+            row: spin("Speed Weight X", "How much horizontal motion counts toward speed.", (0.01, 100.0), 0.05, 2),
             read: |p| p.domain_weights.x,
             write: |p, v| p.domain_weights.x = v,
         },
         ProfileField {
-            row: spin("Domain Y", "How much vertical motion counts toward speed", (0.01, 100.0), 0.05, 2),
+            row: spin("Speed Weight Y", "How much vertical motion counts toward speed.", (0.01, 100.0), 0.05, 2),
             read: |p| p.domain_weights.y,
             write: |p, v| p.domain_weights.y = v,
         },
         ProfileField {
-            row: spin("Range X", "How much acceleration horizontal motion gets", (0.0, 100.0), 0.05, 2),
+            row: spin("Acceleration Weight X", "How much acceleration horizontal motion gets.", (0.0, 100.0), 0.05, 2),
             read: |p| p.range_weights.x,
             write: |p, v| p.range_weights.x = v,
         },
         ProfileField {
-            row: spin("Range Y", "How much acceleration vertical motion gets", (0.0, 100.0), 0.05, 2),
+            row: spin("Acceleration Weight Y", "How much acceleration vertical motion gets.", (0.0, 100.0), 0.05, 2),
             read: |p| p.range_weights.y,
             write: |p, v| p.range_weights.y = v,
         },
         ProfileField {
-            row: spin("Lp Norm", "2 is straight-line distance, higher uses the faster axis", (0.1, 64.0), 0.1, 1),
+            row: spin("Distance Norm", "How horizontal and vertical motion combine into speed. 2 is straight-line distance, higher favors the faster axis.", (0.1, 64.0), 0.1, 1),
             read: |p| p.speed.lp_norm,
             write: |p, v| p.speed.lp_norm = v,
         },
@@ -283,6 +287,7 @@ pub struct Editor {
     sensitivity: adw::SpinRow,
     acceleration: adw::PreferencesGroup,
     mode: adw::ComboRow,
+    mode_info: Info,
     cap_mode: adw::ComboRow,
     lookup: adw::EntryRow,
     curve_fields: Vec<CurveField>,
@@ -305,21 +310,16 @@ impl Editor {
             changed,
             refreshing: Cell::new(false),
             header: RefCell::new(None),
-            sensitivity: spin("Sens Multiplier", "Multiplies every movement", (0.01, 20.0), 0.05, 2),
+            sensitivity: spin("Sensitivity", "Multiplies every movement.", (0.01, 20.0), 0.05, 2),
             acceleration: adw::PreferencesGroup::builder().title("Acceleration").build(),
-            mode: combo("Accel Type", &modes),
-            cap_mode: combo("Cap Type", &caps),
-            lookup: adw::EntryRow::builder().title("LUT Text (x1,y1;x2,y2;…)").show_apply_button(true).build(),
+            mode: combo("Curve", &modes),
+            mode_info: Info::new(""),
+            cap_mode: combo("Cap", &caps),
+            lookup: adw::EntryRow::builder().title("Points").show_apply_button(true).build(),
             curve_fields: curve_fields(),
-            gain: adw::SwitchRow::builder()
-                .title("Gain")
-                .subtitle("Shape the gain instead of the sensitivity, as Raw Accel does by default")
-                .build(),
+            gain: adw::SwitchRow::builder().title("Gain").build(),
             advanced_fields: advanced_fields().into_iter().chain(anisotropy_fields()).collect(),
-            separate_axes: adw::ActionRow::builder()
-                .title("Separate vertical curve")
-                .subtitle("Set in the profile file; the graph shows it in orange")
-                .build(),
+            separate_axes: adw::ActionRow::builder().title("Separate Vertical Curve").subtitle("Set in the profile file").build(),
         });
         editor.build();
         editor.refresh();
@@ -349,10 +349,15 @@ impl Editor {
         basics.add(&self.sensitivity);
         self.page.add(&basics);
 
-        self.cap_mode.set_subtitle("Whether the cap is set by input speed, output sensitivity or both");
+        self.mode.add_suffix(&self.mode_info.button);
+        info::add(&self.cap_mode, "Limit the curve by speed, by sensitivity, or both.");
+        info::add(&self.gain, "Applies the curve to how output speed changes rather than to sensitivity directly. Gives smoother curves.");
+        info::add(&self.separate_axes, "The graph shows the vertical curve in orange.");
+        self.lookup.add_suffix(&Info::new("Pairs of speed and sensitivity, separated by semicolons. For example: 1,1; 10,2").button);
         self.acceleration.add(&self.mode);
-        // Raw Accel's order: the curve's own values, then the cap.
-        let is_cap = |field: &&CurveField| field.row.title().starts_with("Cap:");
+        self.acceleration.add(&self.gain);
+        // The curve's own values, then the cap.
+        let is_cap = |field: &&CurveField| field.row.title().starts_with("Cap ");
         for field in self.curve_fields.iter().filter(|f| !is_cap(f)) {
             self.acceleration.add(&field.row);
         }
@@ -364,11 +369,8 @@ impl Editor {
         self.page.add(&self.acceleration);
 
         let advanced = adw::ExpanderRow::builder().title("Advanced").build();
-        let anisotropy = adw::ExpanderRow::builder()
-            .title("Anisotropy")
-            .subtitle("Treat horizontal and vertical motion differently")
-            .build();
-        advanced.add_row(&self.gain);
+        let anisotropy = adw::ExpanderRow::builder().title("Anisotropy").build();
+        anisotropy.add_suffix(&Info::new("Treat horizontal and vertical motion differently.").button);
         let first_anisotropy = self.advanced_fields.len() - ANISOTROPY_FIELDS;
         for (index, field) in self.advanced_fields.iter().enumerate() {
             if index < first_anisotropy {
@@ -469,10 +471,11 @@ impl Editor {
     fn update_visibility(&self) {
         let profile = self.profile.borrow();
         let args = &profile.accel_x;
-        self.mode.set_subtitle(mode_description(args.mode));
+        self.mode_info.set_text(mode_description(args.mode));
         for field in &self.curve_fields {
             field.row.set_visible((field.shown)(args));
         }
+        self.gain.set_visible(args.mode != Mode::NoAccel);
         self.cap_mode.set_visible(has_cap(args));
         self.lookup.set_visible(args.mode == Mode::Lookup);
         self.separate_axes.set_visible(!profile.speed.whole);

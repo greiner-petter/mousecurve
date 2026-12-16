@@ -48,7 +48,7 @@ pub fn present(
 ) {
     let mice = adw::PreferencesGroup::builder()
         .title("Mice")
-        .description("Switch a mouse off to leave it as your desktop sets it. DPI makes one curve feel the same on mice with different sensors.")
+        .header_suffix(&super::info::Info::new("Switch a mouse off to leave it as your desktop sets it.").button)
         .build();
     let list = entries(&settings.borrow(), connected.unwrap_or_default());
     if list.is_empty() {
@@ -62,9 +62,9 @@ pub fn present(
     let startup = adw::PreferencesGroup::builder().title("Startup").build();
     let login = adw::SwitchRow::builder()
         .title("Start at Login")
-        .subtitle("Keeps your curve applied after this window closes")
         .active(service::starts_at_login())
         .build();
+    super::info::add(&login, "Keeps your curve applied after this window closes.");
     login.connect_active_notify(|row| {
         if !service::set_starts_at_login(row.is_active()) {
             row.set_active(service::starts_at_login());
@@ -98,11 +98,11 @@ fn mouse_row(entry: Entry, settings: &Rc<RefCell<Settings>>, save: &Save) -> adw
     let timing = current.map(|mouse| mouse.timing).unwrap_or_default();
     let dpi = adw::SpinRow::with_range(0.0, 64_000.0, 50.0);
     dpi.set_title("DPI");
-    dpi.set_subtitle("Your mouse's DPI, 0 if unknown");
+    super::info::add(&dpi, "Lets one curve feel the same on mice with different sensors. 0 if unknown.");
     dpi.set_value(f64::from(timing.dpi));
     let rate = adw::SpinRow::with_range(0.0, 8_000.0, 125.0);
     rate.set_title("Polling Rate");
-    rate.set_subtitle("Hz, 0 measures it");
+    super::info::add(&rate, "In Hz. 0 measures it.");
     rate.set_value(f64::from(timing.polling_rate));
     row.add_row(&dpi);
     row.add_row(&rate);

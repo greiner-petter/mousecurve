@@ -118,7 +118,7 @@ impl Window {
     fn build(self: &Rc<Self>, application: &adw::Application) {
         let primary = gio::Menu::new();
         primary.append(Some("_Mice & Startup"), Some("win.mice"));
-        primary.append(Some("_Import from Raw Accel…"), Some("win.import"));
+        primary.append(Some("_Import Settings…"), Some("win.import"));
         primary.append(Some("_About mousecurve"), Some("win.about"));
         let primary_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
@@ -392,7 +392,7 @@ impl Window {
         });
     }
 
-    /// Puts every value of the profile back to Raw Accel's defaults, with a
+    /// Puts every value of the profile back to the defaults, with a
     /// way back.
     fn reset_profile(self: Rc<Self>) {
         let before = self.profile.borrow().clone();
@@ -622,11 +622,11 @@ impl Window {
 
     async fn import_rawaccel(self: Rc<Self>) {
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Raw Accel settings"));
+        filter.set_name(Some("settings.json"));
         filter.add_suffix("json");
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
-        let dialog = gtk::FileDialog::builder().title("Import from Raw Accel").modal(true).filters(&filters).build();
+        let dialog = gtk::FileDialog::builder().title("Import Settings").modal(true).filters(&filters).build();
         let Ok(file) = dialog.open_future(Some(&self.window)).await else { return };
         let result = file
             .load_contents_future()

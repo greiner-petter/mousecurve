@@ -3,6 +3,7 @@
 mod desktop;
 mod editor;
 mod graph;
+mod info;
 mod link;
 mod mice;
 mod service;
