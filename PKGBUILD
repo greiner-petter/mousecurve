@@ -9,7 +9,6 @@ url='https://github.com/greiner-petter/mousecurve'
 license=('MIT')
 depends=('gcc-libs' 'glibc' 'glib2' 'gtk4' 'libadwaita' 'systemd-libs')
 makedepends=('cargo')
-conflicts=('mousecurve-git')
 
 build() {
   cd "$startdir"
