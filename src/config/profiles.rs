@@ -7,7 +7,7 @@ use anyhow::{Context, anyhow, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub const MAX_NAME_CHARS: usize = 64;
+const MAX_NAME_CHARS: usize = 64;
 const EXTENSION: &str = "toml";
 
 pub fn check_name(name: &str) -> anyhow::Result<()> {

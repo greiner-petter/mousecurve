@@ -17,23 +17,6 @@ pub enum Mode {
     NoAccel,
 }
 
-impl Mode {
-    pub const ALL: [Mode; 8] =
-        [Mode::NoAccel, Mode::Classic, Mode::Jump, Mode::Natural, Mode::Synchronous, Mode::Motivity, Mode::Power, Mode::Lookup];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Mode::Classic => "Classic",
-            Mode::Jump => "Jump",
-            Mode::Natural => "Natural",
-            Mode::Synchronous => "Synchronous",
-            Mode::Motivity => "Motivity",
-            Mode::Power => "Power",
-            Mode::Lookup => "Lookup table",
-            Mode::NoAccel => "No acceleration",
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -44,17 +27,6 @@ pub enum CapMode {
     Output,
 }
 
-impl CapMode {
-    pub const ALL: [CapMode; 3] = [CapMode::Output, CapMode::Input, CapMode::InputOutput];
-
-    pub fn label(self) -> &'static str {
-        match self {
-            CapMode::InputOutput => "Input and output",
-            CapMode::Input => "Input",
-            CapMode::Output => "Output",
-        }
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {
@@ -190,13 +162,6 @@ impl Profile {
         match axis {
             Axis::X => &self.accel_x,
             Axis::Y => &self.accel_y,
-        }
-    }
-
-    pub fn args_mut(&mut self, axis: Axis) -> &mut AccelArgs {
-        match axis {
-            Axis::X => &mut self.accel_x,
-            Axis::Y => &mut self.accel_y,
         }
     }
 
