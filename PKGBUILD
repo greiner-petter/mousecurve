@@ -24,11 +24,11 @@ build() {
 package() {
   cd "$startdir"
   install -Dm755 target/release/mousecurve -t "$pkgdir/usr/bin"
-  install -Dm644 70-mousecurve.rules -t "$pkgdir/usr/lib/udev/rules.d"
-  install -Dm644 mousecurve-modules.conf "$pkgdir/usr/lib/modules-load.d/mousecurve.conf"
-  install -Dm644 mousecurve.service -t "$pkgdir/usr/lib/systemd/user"
+  install -Dm644 data/70-mousecurve.rules -t "$pkgdir/usr/lib/udev/rules.d"
+  install -Dm644 data/mousecurve-modules.conf "$pkgdir/usr/lib/modules-load.d/mousecurve.conf"
+  install -Dm644 data/mousecurve.service -t "$pkgdir/usr/lib/systemd/user"
   install -dm755 "$pkgdir/usr/lib/systemd/user/default.target.wants"
   ln -s ../mousecurve.service "$pkgdir/usr/lib/systemd/user/default.target.wants/mousecurve.service"
-  install -Dm644 net.greinerpetter.mousecurve.desktop -t "$pkgdir/usr/share/applications"
+  install -Dm644 data/net.greinerpetter.mousecurve.desktop -t "$pkgdir/usr/share/applications"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
 }
