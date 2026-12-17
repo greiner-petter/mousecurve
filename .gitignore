@@ -1,7 +1,5 @@
 /target
 
-*.o
-
 # Editor and OS files
 .vscode/
 .idea/
