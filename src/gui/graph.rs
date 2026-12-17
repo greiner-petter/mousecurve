@@ -45,11 +45,11 @@ impl View {
 
 const SAMPLES: u32 = 320;
 const DEFAULT_SPEED_RANGE: f64 = 40.0;
-const MARGIN_LEFT: f64 = 48.0;
-const MARGIN_BOTTOM: f64 = 44.0;
-const MARGIN_TOP: f64 = 12.0;
-const MARGIN_RIGHT: f64 = 16.0;
-const VERTICAL_CURVE_COLOR: (f64, f64, f64) = (0.9, 0.38, 0.0);
+const MARGIN_LEFT: f64 = 40.0;
+const MARGIN_BOTTOM: f64 = 40.0;
+const MARGIN_TOP: f64 = 8.0;
+const MARGIN_RIGHT: f64 = 18.0;
+pub const VERTICAL_CURVE_COLOR: (f64, f64, f64) = (0.9, 0.38, 0.0);
 const SIDE_BY_SIDE_HEIGHT: i32 = 220;
 /// Height over width of the plot when it sits above the controls.
 const STACKED_ASPECT: f64 = 0.8;
@@ -93,6 +93,15 @@ impl Viewport {
     }
 }
 
+/// Where the readout above the plot takes its value from.
+#[derive(Clone, Copy)]
+enum Probe {
+    /// The mouse, while it moves.
+    Live,
+    /// The pointer, while dragging along the plot.
+    Reading,
+}
+
 struct LiveDot {
     target: f64,
     shown: f64,
@@ -104,6 +113,10 @@ pub struct Graph {
     root: gtk::Box,
     area: gtk::DrawingArea,
     reset_zoom: gtk::Button,
+    value: gtk::Label,
+    detail: gtk::Label,
+    /// The input speed under the pointer while dragging.
+    reading: Cell<Option<f64>>,
     profile: Rc<RefCell<Profile>>,
     view: Cell<View>,
     speed_range: Cell<f64>,
@@ -193,27 +206,41 @@ impl Graph {
         // accent color; the grid takes the plain text color from its parent.
         let area = gtk::DrawingArea::builder().content_height(SIDE_BY_SIDE_HEIGHT).hexpand(true).vexpand(true).build();
         area.add_css_class("accent");
-        area.set_tooltip_text(Some("Scroll to zoom, drag to move, double-click to fit"));
-        let switcher = gtk::Box::builder().css_classes(["linked"]).build();
-        switcher.set_halign(gtk::Align::Center);
-        switcher.set_margin_top(10);
+        let switcher = gtk::Box::builder().css_classes(["linked"]).valign(gtk::Align::Center).build();
         let reset_zoom = gtk::Button::builder()
-            .label("Reset Zoom")
+            .label("Fit")
             .tooltip_text("Fit the graph to the curve again")
-            .css_classes(["osd", "small"])
-            .halign(gtk::Align::End)
-            .valign(gtk::Align::Start)
-            .margin_top(6)
-            .margin_end(6)
+            .css_classes(["flat", "small"])
+            .valign(gtk::Align::Center)
             .visible(false)
             .build();
-        // The view switcher sits inside the graph's card, above the plot it
-        // controls; the zoom reset floats in the plot's corner while zoomed.
-        let plot = gtk::Overlay::builder().child(&area).build();
-        plot.add_overlay(&reset_zoom);
+        // Beside the view switcher: the view's name, or the curves' values
+        // where the mouse is or the pointer reads. Below: how to use the
+        // graph, or the speed the values are at.
+        let value = gtk::Label::builder()
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .css_classes(["title-4", "numeric"])
+            .build();
+        let detail = gtk::Label::builder()
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .margin_start(16)
+            .margin_end(12)
+            .margin_bottom(4)
+            .css_classes(["caption", "dim-label", "numeric"])
+            .build();
+        let header = gtk::Box::builder().spacing(10).margin_top(12).margin_start(16).margin_end(12).build();
+        let controls = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
+        controls.append(&reset_zoom);
+        controls.append(&switcher);
+        header.append(&value);
+        header.append(&controls);
         let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["card"]).build();
-        card.append(&switcher);
-        card.append(&plot);
+        card.append(&header);
+        card.append(&detail);
+        card.append(&area);
         let root = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .margin_top(12)
@@ -227,6 +254,9 @@ impl Graph {
             root,
             area,
             reset_zoom,
+            value,
+            detail,
+            reading: Cell::new(None),
             profile,
             view: Cell::new(View::Sensitivity),
             speed_range: Cell::new(DEFAULT_SPEED_RANGE),
@@ -256,6 +286,7 @@ impl Graph {
                 if let (true, Some(graph)) = (button.is_active(), weak.upgrade()) {
                     graph.view.set(view);
                     graph.fit();
+                    graph.update_readout();
                 }
             });
             switcher.append(&button);
@@ -267,6 +298,7 @@ impl Graph {
             }
         });
         graph.connect_navigation();
+        graph.update_readout();
 
         // Stacked, the plot's height follows its width so it stays close to
         // square instead of getting squeezed.
@@ -289,7 +321,7 @@ impl Graph {
         graph
     }
 
-    /// Scroll to zoom around the pointer, drag to pan, double-click to fit.
+    /// Scroll to zoom around the pointer, drag to read, right-drag to pan, double-click to fit.
     fn connect_navigation(self: &Rc<Self>) {
         let motion = gtk::EventControllerMotion::new();
         let weak = Rc::downgrade(self);
@@ -299,6 +331,28 @@ impl Graph {
             }
         });
         self.area.add_controller(motion);
+
+        // Dragging reads the curves under the pointer.
+        let read = gtk::GestureDrag::new();
+        let weak = Rc::downgrade(self);
+        read.connect_drag_begin(move |_, x, _| {
+            if let Some(graph) = weak.upgrade() {
+                graph.read_at(Some(x));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        read.connect_drag_update(move |gesture, dx, _| {
+            if let (Some(graph), Some((x, _))) = (weak.upgrade(), gesture.start_point()) {
+                graph.read_at(Some(x + dx));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        read.connect_drag_end(move |_, _, _| {
+            if let Some(graph) = weak.upgrade() {
+                graph.read_at(None);
+            }
+        });
+        self.area.add_controller(read);
 
         let scroll = gtk::EventControllerScroll::new(
             gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::KINETIC,
@@ -314,7 +368,8 @@ impl Graph {
         });
         self.area.add_controller(scroll);
 
-        let drag = gtk::GestureDrag::new();
+        // Right-dragging pans.
+        let drag = gtk::GestureDrag::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
         let weak = Rc::downgrade(self);
         drag.connect_drag_begin(move |_, _, _| {
             if let Some(graph) = weak.upgrade() {
@@ -368,6 +423,60 @@ impl Graph {
 
     pub fn redraw(&self) {
         self.area.queue_draw();
+        self.update_readout();
+    }
+
+    /// Reads the curves at the pointer's x position, or stops with `None`.
+    fn read_at(&self, x: Option<f64>) {
+        let plot = self.plot();
+        let speed = x.map(|x| plot.value_at(x.clamp(plot.left, plot.left + plot.width), plot.top).0);
+        self.reading.set(speed);
+        self.redraw();
+    }
+
+    /// The speed the readout and the markers describe: the pointer's while
+    /// dragging, else the mouse's while it moves.
+    fn probe(&self) -> Option<(Probe, f64)> {
+        if let Some(speed) = self.reading.get() {
+            return Some((Probe::Reading, speed));
+        }
+        self.dot.borrow().as_ref().map(|dot| (Probe::Live, dot.shown))
+    }
+
+    fn update_readout(&self) {
+        let view = self.view.get();
+        let Some((probe, speed)) = self.probe() else {
+            self.value.set_label(view.label());
+            self.detail.set_label("Drag to read values · right-drag to move · scroll to zoom");
+            return;
+        };
+        let profile = self.profile.borrow();
+        let format = |value: f64| match view {
+            View::Sensitivity => format!("{value:.2}×"),
+            View::Velocity => format!("{value:.1} counts/ms"),
+            View::Gain => format!("{value:.2}"),
+        };
+        // One value per curve; the vertical one in its graph color.
+        let values: Vec<String> = profile
+            .curve_axes()
+            .iter()
+            .filter_map(|&axis| {
+                let point = sample_curve(&profile, axis, [speed]).into_iter().next()?;
+                let text = glib::markup_escape_text(&format(view.value(&point)));
+                Some(if axis == Axis::X {
+                    text.to_string()
+                } else {
+                    let (r, g, b) = VERTICAL_CURVE_COLOR;
+                    let hex = |c: f64| (c * 255.0).round() as u8;
+                    format!("<span foreground=\"#{:02x}{:02x}{:02x}\">{text}</span>", hex(r), hex(g), hex(b))
+                })
+            })
+            .collect();
+        self.value.set_markup(&values.join("  "));
+        self.detail.set_label(&match probe {
+            Probe::Live => format!("Your mouse at {speed:.1} counts/ms"),
+            Probe::Reading => format!("At {speed:.1} counts/ms"),
+        });
     }
 
     fn set_manual(&self, viewport: Viewport) {
@@ -432,7 +541,7 @@ impl Graph {
     /// display draws, and fades it out once the mouse rests.
     fn animate(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
-        self.area.add_tick_callback(move |area, clock| {
+        self.area.add_tick_callback(move |_, clock| {
             let Some(graph) = weak.upgrade() else { return glib::ControlFlow::Break };
             let mut slot = graph.dot.borrow_mut();
             let Some(dot) = slot.as_mut() else {
@@ -446,11 +555,13 @@ impl Graph {
             dot.shown += (dot.target - dot.shown) * follow;
             if dot.last_sample.elapsed() > DOT_LINGER + DOT_FADE {
                 *slot = None;
+                drop(slot);
                 graph.ticking.set(false);
-                area.queue_draw();
+                graph.redraw();
                 return glib::ControlFlow::Break;
             }
-            area.queue_draw();
+            drop(slot);
+            graph.redraw();
             glib::ControlFlow::Continue
         });
     }
@@ -469,92 +580,162 @@ impl Graph {
         let plot = Plot::new(width, height, viewport);
         let profile = self.profile.borrow();
         let view = self.view.get();
-        let foreground = area.parent().map_or_else(|| area.color(), |parent| parent.color());
+        let foreground = rgb(&area.parent().map_or_else(|| area.color(), |parent| parent.color()));
         let accent = rgb(&area.color());
-        self.draw_grid(cr, &plot, &foreground);
+        self.draw_grid(area, cr, &plot, foreground);
 
         cr.save().ok();
         cr.rectangle(plot.left, plot.top, plot.width, plot.height);
         cr.clip();
+        // 1× is where the curve neither speeds up nor slows down the pointer.
+        if view != View::Velocity && viewport.y0 < 1.0 && viewport.y1 > 1.0 {
+            let (_, y) = plot.point(0.0, 1.0);
+            cr.set_source_rgba(foreground.0, foreground.1, foreground.2, 0.35);
+            cr.set_dash(&[4.0, 4.0], 0.0);
+            cr.move_to(plot.left, y.round() + 0.5);
+            cr.line_to(plot.left + plot.width, y.round() + 0.5);
+            let _ = cr.stroke();
+            cr.set_dash(&[], 0.0);
+        }
         let speeds: Vec<f64> = (0..=SAMPLES)
             .map(|i| viewport.x0 + (viewport.x1 - viewport.x0) * f64::from(i) / f64::from(SAMPLES))
             .collect();
-        for &axis in profile.curve_axes() {
-            let points: Vec<CurvePoint> = sample_curve(&profile, axis, speeds.iter().copied());
+        // The vertical curve first, so the main one stays on top.
+        for &axis in profile.curve_axes().iter().rev() {
+            let points: Vec<(f64, f64)> = sample_curve(&profile, axis, speeds.iter().copied())
+                .iter()
+                .map(|point| (point.input_speed, view.value(point)))
+                .filter(|(_, value)| value.is_finite())
+                .map(|(speed, value)| plot.point(speed, value))
+                .collect();
+            let Some(&(first_x, _)) = points.first() else { continue };
             let (r, g, b) = if axis == Axis::X { accent } else { VERTICAL_CURVE_COLOR };
+            let trace = |cr: &Context| {
+                for (index, &(x, y)) in points.iter().enumerate() {
+                    if index == 0 { cr.move_to(x, y) } else { cr.line_to(x, y) }
+                }
+            };
+            if axis == Axis::X {
+                // A soft fill under the curve, fading toward the bottom.
+                trace(cr);
+                let bottom = plot.top + plot.height;
+                cr.line_to(points[points.len() - 1].0, bottom);
+                cr.line_to(first_x, bottom);
+                cr.close_path();
+                let fill = gtk::cairo::LinearGradient::new(0.0, plot.top, 0.0, bottom);
+                fill.add_color_stop_rgba(0.0, r, g, b, 0.16);
+                fill.add_color_stop_rgba(1.0, r, g, b, 0.0);
+                let _ = cr.set_source(&fill);
+                let _ = cr.fill();
+            }
+            trace(cr);
             cr.set_source_rgb(r, g, b);
             cr.set_line_width(2.5);
             cr.set_line_join(gtk::cairo::LineJoin::Round);
-            let mut started = false;
-            for point in &points {
-                let value = view.value(point);
-                if !value.is_finite() {
-                    started = false;
-                    continue;
-                }
-                let (x, y) = plot.point(point.input_speed, value);
-                if started {
-                    cr.line_to(x, y)
-                } else {
-                    cr.move_to(x, y)
-                }
-                started = true;
-            }
+            cr.set_line_cap(gtk::cairo::LineCap::Round);
             let _ = cr.stroke();
         }
-        if let Some(dot) = self.dot.borrow().as_ref()
-            && let Some(point) = sample_curve(&profile, Axis::X, [dot.shown]).first()
-        {
-            let opacity = Self::dot_opacity(dot);
-            let (x, y) = plot.point(dot.shown, view.value(point));
-            cr.set_source_rgba(accent.0, accent.1, accent.2, 0.25 * opacity);
-            cr.arc(x, y, 10.0, 0.0, std::f64::consts::TAU);
-            let _ = cr.fill();
-            cr.set_source_rgba(accent.0, accent.1, accent.2, opacity);
-            cr.arc(x, y, 5.0, 0.0, std::f64::consts::TAU);
-            let _ = cr.fill();
+        if let Some((probe, speed)) = self.probe() {
+            let opacity = match probe {
+                Probe::Live => self.dot.borrow().as_ref().map_or(1.0, Self::dot_opacity),
+                Probe::Reading => 1.0,
+            };
+            let points: Vec<(Axis, f64)> = profile
+                .curve_axes()
+                .iter()
+                .filter_map(|&axis| Some((axis, view.value(sample_curve(&profile, axis, [speed]).first()?))))
+                .filter(|(_, value)| value.is_finite())
+                .collect();
+            // A guide from the axis up to the highest point being read.
+            if let Some(top) = points.iter().map(|(_, value)| *value).reduce(f64::max) {
+                let (x, y) = plot.point(speed, top);
+                cr.set_source_rgba(foreground.0, foreground.1, foreground.2, 0.4 * opacity);
+                cr.set_line_width(1.0);
+                cr.set_dash(&[3.0, 3.0], 0.0);
+                cr.move_to(x.round() + 0.5, plot.top + plot.height);
+                cr.line_to(x.round() + 0.5, y);
+                let _ = cr.stroke();
+                cr.set_dash(&[], 0.0);
+            }
+            for (axis, value) in points {
+                let (r, g, b) = if axis == Axis::X { accent } else { VERTICAL_CURVE_COLOR };
+                let (x, y) = plot.point(speed, value);
+                cr.set_source_rgba(r, g, b, 0.22 * opacity);
+                cr.arc(x, y, 11.0, 0.0, std::f64::consts::TAU);
+                let _ = cr.fill();
+                cr.set_source_rgba(r, g, b, opacity);
+                cr.arc(x, y, 5.5, 0.0, std::f64::consts::TAU);
+                let _ = cr.fill();
+            }
         }
         cr.restore().ok();
     }
 
-    fn draw_grid(&self, cr: &Context, plot: &Plot, foreground: &gtk::gdk::RGBA) {
-        let (r, g, b) = rgb(foreground);
+    /// Writes `text` in the widget's own font, at a smaller size.
+    fn label(area: &gtk::DrawingArea, text: &str) -> gtk::pango::Layout {
+        let layout = area.create_pango_layout(Some(text));
+        let attributes = gtk::pango::AttrList::new();
+        attributes.insert(gtk::pango::AttrFloat::new_scale(0.82));
+        attributes.insert(gtk::pango::AttrFontFeatures::new("tnum"));
+        layout.set_attributes(Some(&attributes));
+        layout
+    }
+
+    fn draw_grid(&self, area: &gtk::DrawingArea, cr: &Context, plot: &Plot, (r, g, b): (f64, f64, f64)) {
         let v = plot.viewport;
+        let bottom = plot.top + plot.height;
         cr.set_line_width(1.0);
-        cr.set_font_size(11.0);
         let x_step = tick_step(v.x1 - v.x0);
         for value in ticks(v.x0, v.x1) {
             let (x, _) = plot.point(value, v.y0);
-            cr.set_source_rgba(r, g, b, 0.1);
+            cr.set_source_rgba(r, g, b, 0.06);
             cr.move_to(x.round() + 0.5, plot.top);
-            cr.line_to(x.round() + 0.5, plot.top + plot.height);
+            cr.line_to(x.round() + 0.5, bottom);
             let _ = cr.stroke();
+            let layout = Self::label(area, &format_tick(value, x_step));
+            let (width, _) = layout.pixel_size();
             cr.set_source_rgba(r, g, b, 0.55);
-            let label = format_tick(value, x_step);
-            if let Ok(extents) = cr.text_extents(&label) {
-                cr.move_to(x - extents.width() / 2.0, plot.top + plot.height + 16.0);
-                let _ = cr.show_text(&label);
-            }
+            cr.move_to(x - f64::from(width) / 2.0, bottom + 6.0);
+            pangocairo::functions::show_layout(cr, &layout);
         }
         let y_step = tick_step(v.y1 - v.y0);
         for value in ticks(v.y0, v.y1) {
             let (_, y) = plot.point(v.x0, value);
-            cr.set_source_rgba(r, g, b, 0.1);
+            cr.set_source_rgba(r, g, b, if value == 0.0 { 0.2 } else { 0.08 });
             cr.move_to(plot.left, y.round() + 0.5);
             cr.line_to(plot.left + plot.width, y.round() + 0.5);
             let _ = cr.stroke();
+            let layout = Self::label(area, &format_tick(value, y_step));
+            let (width, height) = layout.pixel_size();
             cr.set_source_rgba(r, g, b, 0.55);
-            let label = format_tick(value, y_step);
-            if let Ok(extents) = cr.text_extents(&label) {
-                cr.move_to(plot.left - extents.width() - 8.0, y + extents.height() / 2.0);
-                let _ = cr.show_text(&label);
-            }
+            cr.move_to(plot.left - f64::from(width) - 8.0, y - f64::from(height) / 2.0);
+            pangocairo::functions::show_layout(cr, &layout);
         }
-        cr.set_source_rgba(r, g, b, 0.7);
-        let caption = "Input Speed (counts/ms)";
-        if let Ok(extents) = cr.text_extents(caption) {
-            cr.move_to(plot.left + (plot.width - extents.width()) / 2.0, plot.top + plot.height + 36.0);
-            let _ = cr.show_text(caption);
+        let caption = Self::label(area, "Input speed (counts/ms)");
+        let (width, _) = caption.pixel_size();
+        cr.set_source_rgba(r, g, b, 0.55);
+        cr.move_to(plot.left + (plot.width - f64::from(width)) / 2.0, bottom + 22.0);
+        pangocairo::functions::show_layout(cr, &caption);
+        if self.profile.borrow().curve_axes().len() > 1 {
+            self.draw_legend(area, cr, plot, (r, g, b));
+        }
+    }
+
+    /// Names the two curves when the vertical one is set separately.
+    fn draw_legend(&self, area: &gtk::DrawingArea, cr: &Context, plot: &Plot, (r, g, b): (f64, f64, f64)) {
+        let accent = rgb(&area.color());
+        let mut x = plot.left + 10.0;
+        let y = plot.top + 8.0;
+        for (name, color) in [("Horizontal", accent), ("Vertical", VERTICAL_CURVE_COLOR)] {
+            let layout = Self::label(area, name);
+            let (width, height) = layout.pixel_size();
+            cr.set_source_rgb(color.0, color.1, color.2);
+            cr.arc(x + 4.0, y + f64::from(height) / 2.0, 4.0, 0.0, std::f64::consts::TAU);
+            let _ = cr.fill();
+            cr.set_source_rgba(r, g, b, 0.75);
+            cr.move_to(x + 12.0, y);
+            pangocairo::functions::show_layout(cr, &layout);
+            x += 12.0 + f64::from(width) + 14.0;
         }
     }
 }

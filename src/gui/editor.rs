@@ -237,6 +237,16 @@ fn advanced_fields() -> Vec<ProfileField> {
             write: |p, v| p.yx_ratio = v,
         },
         ProfileField {
+            row: spin("Left Ratio", "Sensitivity when moving left, relative to right.", (0.01, 100.0), 0.01, 2),
+            read: |p| p.lr_ratio,
+            write: |p, v| p.lr_ratio = v,
+        },
+        ProfileField {
+            row: spin("Up Ratio", "Sensitivity when moving up, relative to down.", (0.01, 100.0), 0.01, 2),
+            read: |p| p.ud_ratio,
+            write: |p, v| p.ud_ratio = v,
+        },
+        ProfileField {
             row: spin("Rotation", "In degrees. Corrects a tilted grip.", (-180.0, 180.0), 0.5, 1),
             read: |p| p.rotation_degrees,
             write: |p, v| p.rotation_degrees = v,
@@ -262,6 +272,39 @@ fn advanced_fields() -> Vec<ProfileField> {
             ),
             read: |p| p.speed.input_smooth_halflife,
             write: |p, v| p.speed.input_smooth_halflife = v,
+        },
+        ProfileField {
+            row: spin(
+                "Sensitivity Smoothing",
+                "Smooths changes in sensitivity. The half-life in milliseconds, 0 is off.",
+                (0.0, 1000.0),
+                0.5,
+                1,
+            ),
+            read: |p| p.speed.scale_smooth_halflife,
+            write: |p, v| p.speed.scale_smooth_halflife = v,
+        },
+        ProfileField {
+            row: spin(
+                "Output Smoothing",
+                "Smooths the pointer's movement. The half-life in milliseconds, 0 is off.",
+                (0.0, 1000.0),
+                0.5,
+                1,
+            ),
+            read: |p| p.speed.output_smooth_halflife,
+            write: |p, v| p.speed.output_smooth_halflife = v,
+        },
+        ProfileField {
+            row: spin(
+                "Minimum Speed",
+                "Slower movement counts as this speed, in counts per millisecond. Applies together with a Speed Limit.",
+                (0.0, 1000.0),
+                0.5,
+                1,
+            ),
+            read: |p| p.speed_min,
+            write: |p, v| p.speed_min = v,
         },
         ProfileField {
             row: spin(
@@ -331,6 +374,122 @@ fn parse_lookup(text: &str) -> Option<Vec<[f64; 2]>> {
         .collect()
 }
 
+/// The rows for one curve: the horizontal one, which is the only one unless
+/// the vertical curve is set separately, or the vertical one.
+struct CurveGroup {
+    vertical: bool,
+    group: adw::PreferencesGroup,
+    mode: adw::ComboRow,
+    mode_info: Info,
+    cap_mode: adw::ComboRow,
+    lookup: adw::EntryRow,
+    fields: Vec<CurveField>,
+    gain: adw::SwitchRow,
+}
+
+impl CurveGroup {
+    fn new(vertical: bool) -> Self {
+        let combo = |title: &str, labels: &[&str]| {
+            adw::ComboRow::builder().title(title).model(&gtk::StringList::new(labels)).build()
+        };
+        let modes: Vec<&str> = MODES.iter().map(|m| mode_label(*m)).collect();
+        let caps: Vec<&str> = CAP_MODES.iter().map(|m| cap_mode_label(*m)).collect();
+        let curve = Self {
+            vertical,
+            group: adw::PreferencesGroup::new(),
+            mode: combo("Curve", &modes),
+            mode_info: Info::new(""),
+            cap_mode: combo("Cap", &caps),
+            lookup: adw::EntryRow::builder().title("Points").show_apply_button(true).build(),
+            fields: curve_fields(),
+            gain: adw::SwitchRow::builder().title("Gain").build(),
+        };
+        curve.mode.add_suffix(&curve.mode_info.button);
+        info::add(&curve.cap_mode, "Limit the curve by speed, by sensitivity, or both.");
+        info::add(
+            &curve.gain,
+            "Applies the curve to how output speed changes rather than to sensitivity directly. Gives smoother curves.",
+        );
+        curve.lookup.add_suffix(
+            &Info::new("Pairs of speed and sensitivity, separated by semicolons. For example: 1,1; 10,2").button,
+        );
+        curve.group.add(&curve.mode);
+        curve.group.add(&curve.gain);
+        // The curve's own values, then the cap.
+        let is_cap = |field: &&CurveField| field.row.title().starts_with("Cap ");
+        for field in curve.fields.iter().filter(|f| !is_cap(f)) {
+            curve.group.add(&field.row);
+        }
+        curve.group.add(&curve.cap_mode);
+        for field in curve.fields.iter().filter(is_cap) {
+            curve.group.add(&field.row);
+        }
+        curve.group.add(&curve.lookup);
+        curve
+    }
+
+    fn args<'a>(&self, profile: &'a Profile) -> &'a AccelArgs {
+        if self.vertical { &profile.accel_y } else { &profile.accel_x }
+    }
+
+    fn args_mut<'a>(&self, profile: &'a mut Profile) -> &'a mut AccelArgs {
+        if self.vertical { &mut profile.accel_y } else { &mut profile.accel_x }
+    }
+
+    fn update_visibility(&self, profile: &Profile) {
+        let separate = !profile.speed.whole;
+        self.group.set_visible(!self.vertical || separate);
+        self.group.set_title(match (self.vertical, separate) {
+            (false, false) => "Acceleration",
+            (false, true) => "Horizontal Acceleration",
+            (true, _) => "Vertical Acceleration",
+        });
+        let args = self.args(profile);
+        self.mode_info.set_text(mode_description(args.mode));
+        for field in &self.fields {
+            field.row.set_visible((field.shown)(args));
+        }
+        self.gain.set_visible(args.mode != Mode::NoAccel);
+        self.cap_mode.set_visible(has_cap(args));
+        self.lookup.set_visible(args.mode == Mode::Lookup);
+    }
+
+    fn refresh(&self, profile: &Profile) {
+        let args = self.args(profile);
+        self.mode.set_selected(MODES.iter().position(|m| *m == args.mode).unwrap_or(0) as u32);
+        self.cap_mode.set_selected(CAP_MODES.iter().position(|m| *m == args.cap_mode).unwrap_or(0) as u32);
+        for field in &self.fields {
+            field.row.set_value((field.read)(args));
+        }
+        self.gain.set_active(args.gain);
+        self.lookup.set_text(&lookup_text(&args.lookup_points));
+        self.lookup.remove_css_class("error");
+    }
+}
+
+/// A dot in a curve's graph color, so each group points at its line.
+fn color_dot(vertical: bool) -> gtk::DrawingArea {
+    let dot = gtk::DrawingArea::builder()
+        .content_width(10)
+        .content_height(10)
+        .valign(gtk::Align::Center)
+        .css_classes(["accent"])
+        .build();
+    dot.set_draw_func(move |area, cr, width, height| {
+        let color = area.color();
+        let (r, g, b) = if vertical {
+            super::graph::VERTICAL_CURVE_COLOR
+        } else {
+            (f64::from(color.red()), f64::from(color.green()), f64::from(color.blue()))
+        };
+        cr.set_source_rgb(r, g, b);
+        let radius = f64::from(width.min(height)) / 2.0;
+        cr.arc(f64::from(width) / 2.0, f64::from(height) / 2.0, radius, 0.0, std::f64::consts::TAU);
+        let _ = cr.fill();
+    });
+    dot
+}
+
 pub struct Editor {
     page: adw::PreferencesPage,
     top: adw::PreferencesGroup,
@@ -339,24 +498,15 @@ pub struct Editor {
     refreshing: Cell<bool>,
     header: RefCell<Option<gtk::Widget>>,
     sensitivity: adw::SpinRow,
-    acceleration: adw::PreferencesGroup,
-    mode: adw::ComboRow,
-    mode_info: Info,
-    cap_mode: adw::ComboRow,
-    lookup: adw::EntryRow,
-    curve_fields: Vec<CurveField>,
-    gain: adw::SwitchRow,
+    /// The horizontal curve, then the vertical one.
+    curves: [CurveGroup; 2],
+    horizontal_dot: gtk::DrawingArea,
     advanced_fields: Vec<ProfileField>,
-    separate_axes: adw::ActionRow,
+    separate: adw::SwitchRow,
 }
 
 impl Editor {
     pub fn new(profile: Rc<RefCell<Profile>>, changed: Changed) -> Rc<Self> {
-        let combo = |title: &str, labels: &[&str]| {
-            adw::ComboRow::builder().title(title).model(&gtk::StringList::new(labels)).build()
-        };
-        let modes: Vec<&str> = MODES.iter().map(|m| mode_label(*m)).collect();
-        let caps: Vec<&str> = CAP_MODES.iter().map(|m| cap_mode_label(*m)).collect();
         let editor = Rc::new(Self {
             page: adw::PreferencesPage::new(),
             top: adw::PreferencesGroup::builder().visible(false).build(),
@@ -365,18 +515,10 @@ impl Editor {
             refreshing: Cell::new(false),
             header: RefCell::new(None),
             sensitivity: spin("Sensitivity", "Multiplies every movement.", (0.01, 20.0), 0.05, 2),
-            acceleration: adw::PreferencesGroup::builder().title("Acceleration").build(),
-            mode: combo("Curve", &modes),
-            mode_info: Info::new(""),
-            cap_mode: combo("Cap", &caps),
-            lookup: adw::EntryRow::builder().title("Points").show_apply_button(true).build(),
-            curve_fields: curve_fields(),
-            gain: adw::SwitchRow::builder().title("Gain").build(),
+            curves: [CurveGroup::new(false), CurveGroup::new(true)],
+            horizontal_dot: color_dot(false),
             advanced_fields: advanced_fields().into_iter().chain(anisotropy_fields()).collect(),
-            separate_axes: adw::ActionRow::builder()
-                .title("Separate Vertical Curve")
-                .subtitle("Set in the profile file")
-                .build(),
+            separate: adw::SwitchRow::builder().title("Separate Vertical Curve").build(),
         });
         editor.build();
         editor.refresh();
@@ -404,31 +546,15 @@ impl Editor {
         self.page.add(&self.top);
         let basics = adw::PreferencesGroup::new();
         basics.add(&self.sensitivity);
+        basics.add(&self.separate);
         self.page.add(&basics);
 
-        self.mode.add_suffix(&self.mode_info.button);
-        info::add(&self.cap_mode, "Limit the curve by speed, by sensitivity, or both.");
-        info::add(
-            &self.gain,
-            "Applies the curve to how output speed changes rather than to sensitivity directly. Gives smoother curves.",
-        );
-        info::add(&self.separate_axes, "The graph shows the vertical curve in orange.");
-        self.lookup.add_suffix(
-            &Info::new("Pairs of speed and sensitivity, separated by semicolons. For example: 1,1; 10,2").button,
-        );
-        self.acceleration.add(&self.mode);
-        self.acceleration.add(&self.gain);
-        // The curve's own values, then the cap.
-        let is_cap = |field: &&CurveField| field.row.title().starts_with("Cap ");
-        for field in self.curve_fields.iter().filter(|f| !is_cap(f)) {
-            self.acceleration.add(&field.row);
-        }
-        self.acceleration.add(&self.cap_mode);
-        for field in self.curve_fields.iter().filter(is_cap) {
-            self.acceleration.add(&field.row);
-        }
-        self.acceleration.add(&self.lookup);
-        self.page.add(&self.acceleration);
+        info::add(&self.separate, "Give vertical motion its own curve. The graph shows it in orange.");
+        let [horizontal, vertical] = &self.curves;
+        horizontal.group.set_header_suffix(Some(&self.horizontal_dot));
+        vertical.group.set_header_suffix(Some(&color_dot(true)));
+        self.page.add(&horizontal.group);
+        self.page.add(&vertical.group);
 
         let advanced = adw::ExpanderRow::builder().title("Advanced").build();
         let anisotropy = adw::ExpanderRow::builder().title("Anisotropy").build();
@@ -441,7 +567,6 @@ impl Editor {
                 anisotropy.add_row(&field.row);
             }
         }
-        advanced.add_row(&self.separate_axes);
         let group = adw::PreferencesGroup::new();
         group.add(&advanced);
         group.add(&anisotropy);
@@ -450,53 +575,78 @@ impl Editor {
         self.on_edit(&self.sensitivity, |editor, row| {
             editor.profile.borrow_mut().output_dpi = row.value() * NORMALIZED_DPI;
         });
-        for (index, field) in self.curve_fields.iter().enumerate() {
-            self.on_edit(&field.row, move |editor, row| {
-                (editor.curve_fields[index].write)(&mut editor.profile.borrow_mut().accel_x, row.value());
-            });
-        }
         for (index, field) in self.advanced_fields.iter().enumerate() {
             self.on_edit(&field.row, move |editor, row| {
                 (editor.advanced_fields[index].write)(&mut editor.profile.borrow_mut(), row.value());
             });
         }
+        for curve in 0..self.curves.len() {
+            self.connect_curve(curve);
+        }
         let weak = Rc::downgrade(self);
-        self.mode.connect_selected_notify(move |row| {
+        self.separate.connect_active_notify(move |row| {
+            let Some(editor) = weak.upgrade() else { return };
+            if editor.refreshing.get() {
+                return;
+            }
+            {
+                let mut profile = editor.profile.borrow_mut();
+                profile.speed.whole = !row.is_active();
+                // Start the vertical curve as a copy of the horizontal one.
+                if row.is_active() && profile.accel_y == AccelArgs::default() {
+                    profile.accel_y = profile.accel_x.clone();
+                }
+            }
+            editor.refresh();
+            (editor.changed)();
+        });
+    }
+
+    fn connect_curve(self: &Rc<Self>, curve: usize) {
+        let rows = &self.curves[curve];
+        for (index, field) in rows.fields.iter().enumerate() {
+            self.on_edit(&field.row, move |editor, row| {
+                let rows = &editor.curves[curve];
+                (rows.fields[index].write)(rows.args_mut(&mut editor.profile.borrow_mut()), row.value());
+            });
+        }
+        let weak = Rc::downgrade(self);
+        rows.mode.connect_selected_notify(move |row| {
             let Some(editor) = weak.upgrade() else { return };
             if editor.refreshing.get() {
                 return;
             }
             if let Some(mode) = MODES.get(row.selected() as usize) {
-                editor.profile.borrow_mut().accel_x.mode = *mode;
+                editor.curves[curve].args_mut(&mut editor.profile.borrow_mut()).mode = *mode;
                 editor.edited();
             }
         });
         let weak = Rc::downgrade(self);
-        self.cap_mode.connect_selected_notify(move |row| {
+        rows.cap_mode.connect_selected_notify(move |row| {
             let Some(editor) = weak.upgrade() else { return };
             if editor.refreshing.get() {
                 return;
             }
             if let Some(mode) = CAP_MODES.get(row.selected() as usize) {
-                editor.profile.borrow_mut().accel_x.cap_mode = *mode;
+                editor.curves[curve].args_mut(&mut editor.profile.borrow_mut()).cap_mode = *mode;
                 editor.edited();
             }
         });
         let weak = Rc::downgrade(self);
-        self.gain.connect_active_notify(move |row| {
+        rows.gain.connect_active_notify(move |row| {
             let Some(editor) = weak.upgrade() else { return };
             if !editor.refreshing.get() {
-                editor.profile.borrow_mut().accel_x.gain = row.is_active();
+                editor.curves[curve].args_mut(&mut editor.profile.borrow_mut()).gain = row.is_active();
                 editor.edited();
             }
         });
         let weak = Rc::downgrade(self);
-        self.lookup.connect_apply(move |row| {
+        rows.lookup.connect_apply(move |row| {
             let Some(editor) = weak.upgrade() else { return };
             match parse_lookup(&row.text()) {
                 Some(points) => {
                     row.remove_css_class("error");
-                    editor.profile.borrow_mut().accel_x.lookup_points = points;
+                    editor.curves[curve].args_mut(&mut editor.profile.borrow_mut()).lookup_points = points;
                     editor.edited();
                 }
                 None => row.add_css_class("error"),
@@ -520,27 +670,23 @@ impl Editor {
         (self.changed)();
     }
 
-    /// Shows a problem with the profile under the Acceleration heading.
+    /// Shows a problem with the profile under the first curve's heading.
     pub fn show_problem(&self, problem: Option<&str>) {
-        self.acceleration.set_description(problem);
+        let group = &self.curves[0].group;
+        group.set_description(problem);
         if problem.is_some() {
-            self.acceleration.add_css_class("error");
+            group.add_css_class("error");
         } else {
-            self.acceleration.remove_css_class("error");
+            group.remove_css_class("error");
         }
     }
 
     fn update_visibility(&self) {
         let profile = self.profile.borrow();
-        let args = &profile.accel_x;
-        self.mode_info.set_text(mode_description(args.mode));
-        for field in &self.curve_fields {
-            field.row.set_visible((field.shown)(args));
+        for curve in &self.curves {
+            curve.update_visibility(&profile);
         }
-        self.gain.set_visible(args.mode != Mode::NoAccel);
-        self.cap_mode.set_visible(has_cap(args));
-        self.lookup.set_visible(args.mode == Mode::Lookup);
-        self.separate_axes.set_visible(!profile.speed.whole);
+        self.horizontal_dot.set_visible(!profile.speed.whole);
     }
 
     /// Loads the profile's values into the controls.
@@ -548,19 +694,14 @@ impl Editor {
         self.refreshing.set(true);
         {
             let profile = self.profile.borrow();
-            let args = &profile.accel_x;
+            self.separate.set_active(!profile.speed.whole);
             self.sensitivity.set_value(profile.output_dpi / NORMALIZED_DPI);
-            self.mode.set_selected(MODES.iter().position(|m| *m == args.mode).unwrap_or(0) as u32);
-            self.cap_mode.set_selected(CAP_MODES.iter().position(|m| *m == args.cap_mode).unwrap_or(0) as u32);
-            for field in &self.curve_fields {
-                field.row.set_value((field.read)(args));
+            for curve in &self.curves {
+                curve.refresh(&profile);
             }
             for field in &self.advanced_fields {
                 field.row.set_value((field.read)(&profile));
             }
-            self.gain.set_active(args.gain);
-            self.lookup.set_text(&lookup_text(&args.lookup_points));
-            self.lookup.remove_css_class("error");
         }
         self.update_visibility();
         self.refreshing.set(false);
