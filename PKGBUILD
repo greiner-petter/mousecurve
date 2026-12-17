@@ -1,7 +1,3 @@
-# Build and install from this checkout: makepkg -si
-
-# makepkg works in $startdir/src by default, which is the Rust source
-# directory here, so keep its build tree under target/ instead.
 BUILDDIR="$startdir/target/makepkg"
 
 pkgname=mousecurve
