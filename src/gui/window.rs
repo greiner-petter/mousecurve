@@ -2,11 +2,10 @@ use super::desktop::Desktop;
 use super::editor::Editor;
 use super::graph::Graph;
 use super::{link, mice, service};
-use crate::cli;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use mousecurve::accel::Profile;
-use mousecurve::config::{Paths, Settings, profiles};
+use mousecurve::config::{self, Paths, Settings, profiles};
 use mousecurve::ipc::{Message, Status};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -632,7 +631,7 @@ impl Window {
             .load_contents_future()
             .await
             .map_err(anyhow::Error::from)
-            .and_then(|(bytes, _)| cli::import(&self.paths, std::str::from_utf8(&bytes)?));
+            .and_then(|(bytes, _)| config::import_rawaccel(&self.paths, std::str::from_utf8(&bytes)?));
         match result {
             Ok(names) => {
                 self.reload_names();

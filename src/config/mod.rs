@@ -85,6 +85,26 @@ pub fn activate(paths: &Paths, name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Adds the file's profiles under names that are still free, and its mouse
+/// settings for mice that have none yet. Returns the new profile names.
+pub fn import_rawaccel(paths: &Paths, json: &str) -> anyhow::Result<Vec<String>> {
+    let imported = rawaccel::import(json)?;
+    let mut names = Vec::new();
+    for mut profile in imported.profiles {
+        profile.name = profiles::free_name(&paths.profiles, &profile.name);
+        profiles::save(&paths.profiles, &profile)?;
+        names.push(profile.name);
+    }
+    let mut settings = Settings::load(&paths.settings)?;
+    for mouse in imported.mice {
+        if settings.mouse(&mouse.identity()).is_none() {
+            settings.mice.push(mouse);
+        }
+    }
+    settings.save(&paths.settings)?;
+    Ok(names)
+}
+
 pub(crate) fn read_small(path: &Path) -> io::Result<Option<String>> {
     match fs::File::open(path) {
         Ok(file) => {

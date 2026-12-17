@@ -1,6 +1,6 @@
 use anyhow::Context;
 use clap::Subcommand;
-use mousecurve::config::{self, Paths, Settings, profiles, rawaccel};
+use mousecurve::config::{self, Paths, Settings, profiles};
 use mousecurve::ipc::{self, Message};
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixStream;
@@ -38,32 +38,12 @@ pub fn run(command: Command) -> anyhow::Result<()> {
         Command::Status => status()?,
         Command::ImportRawaccel { file } => {
             let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-            for name in import(&paths, &text)? {
+            for name in config::import_rawaccel(&paths, &text)? {
                 println!("added profile \"{name}\"");
             }
         }
     }
     Ok(())
-}
-
-/// Adds the file's profiles under names that are still free, and its mouse
-/// settings for mice that have none yet. Returns the new profile names.
-pub fn import(paths: &Paths, json: &str) -> anyhow::Result<Vec<String>> {
-    let imported = rawaccel::import(json)?;
-    let mut names = Vec::new();
-    for mut profile in imported.profiles {
-        profile.name = profiles::free_name(&paths.profiles, &profile.name);
-        profiles::save(&paths.profiles, &profile)?;
-        names.push(profile.name);
-    }
-    let mut settings = Settings::load(&paths.settings)?;
-    for mouse in imported.mice {
-        if settings.mouse(&mouse.identity()).is_none() {
-            settings.mice.push(mouse);
-        }
-    }
-    settings.save(&paths.settings)?;
-    Ok(names)
 }
 
 fn status() -> anyhow::Result<()> {
