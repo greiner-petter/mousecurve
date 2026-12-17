@@ -17,7 +17,6 @@ pub enum Mode {
     NoAccel,
 }
 
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CapMode {
@@ -26,7 +25,6 @@ pub enum CapMode {
     #[default]
     Output,
 }
-
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Axis {

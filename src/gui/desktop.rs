@@ -17,7 +17,11 @@ pub enum Desktop {
 impl Desktop {
     pub fn detect() -> Self {
         let current = std::env::var("XDG_CURRENT_DESKTOP").unwrap_or_default();
-        if current.split(':').any(|name| name.eq_ignore_ascii_case("GNOME")) { Desktop::Gnome } else { Desktop::Unknown }
+        if current.split(':').any(|name| name.eq_ignore_ascii_case("GNOME")) {
+            Desktop::Gnome
+        } else {
+            Desktop::Unknown
+        }
     }
 
     pub fn name(self) -> &'static str {

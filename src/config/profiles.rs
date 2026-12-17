@@ -57,7 +57,8 @@ pub fn parse(name: &str, text: &str) -> anyhow::Result<Profile> {
 }
 
 pub fn validate(profile: &Profile) -> anyhow::Result<()> {
-    validate_profile(profile).map_err(|errors| anyhow!(errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")))
+    validate_profile(profile)
+        .map_err(|errors| anyhow!(errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")))
 }
 
 pub fn to_toml(profile: &Profile) -> String {

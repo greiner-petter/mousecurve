@@ -589,15 +589,13 @@ impl Window {
                     self.toast("Could not start the background service");
                 }
             }
-            BannerAction::FlattenDesktop => {
-                match self.desktop.make_flat() {
-                    Ok(()) => {
-                        self.desktop_accelerates.set(self.desktop.accelerates());
-                        self.update_banner();
-                    }
-                    Err(error) => self.report(&error),
+            BannerAction::FlattenDesktop => match self.desktop.make_flat() {
+                Ok(()) => {
+                    self.desktop_accelerates.set(self.desktop.accelerates());
+                    self.update_banner();
                 }
-            }
+                Err(error) => self.report(&error),
+            },
             BannerAction::None => {}
         }
     }
@@ -656,7 +654,10 @@ impl Window {
             .website(env!("CARGO_PKG_REPOSITORY"))
             .license_type(gtk::License::MitX11)
             .build();
-        about.add_credit_section(Some("Curve math ported from"), &["Raw Accel https://github.com/RawAccelOfficial/rawaccel"]);
+        about.add_credit_section(
+            Some("Curve math ported from"),
+            &["Raw Accel https://github.com/RawAccelOfficial/rawaccel"],
+        );
         about.present(Some(&self.window));
     }
 }

@@ -273,11 +273,8 @@ impl Graph {
         let weak = Rc::downgrade(&graph);
         graph.area.connect_resize(move |area, width, _| {
             let Some(graph) = weak.upgrade() else { return };
-            let wanted = if graph.stacked.get() {
-                (f64::from(width) * STACKED_ASPECT) as i32
-            } else {
-                SIDE_BY_SIDE_HEIGHT
-            };
+            let wanted =
+                if graph.stacked.get() { (f64::from(width) * STACKED_ASPECT) as i32 } else { SIDE_BY_SIDE_HEIGHT };
             if area.content_height() != wanted {
                 let area = area.clone();
                 glib::idle_add_local_once(move || area.set_content_height(wanted));
@@ -332,8 +329,8 @@ impl Graph {
             if dx.abs() < 2.0 && dy.abs() < 2.0 && graph.manual.get().is_none() {
                 return;
             }
-            let (ux, uy) = Plot::new(f64::from(graph.area.width()), f64::from(graph.area.height()), start)
-                .units_per_pixel();
+            let (ux, uy) =
+                Plot::new(f64::from(graph.area.width()), f64::from(graph.area.height()), start).units_per_pixel();
             graph.set_manual(start.panned(-dx * ux, dy * uy));
         });
         let weak = Rc::downgrade(self);
@@ -496,7 +493,11 @@ impl Graph {
                     continue;
                 }
                 let (x, y) = plot.point(point.input_speed, value);
-                if started { cr.line_to(x, y) } else { cr.move_to(x, y) }
+                if started {
+                    cr.line_to(x, y)
+                } else {
+                    cr.move_to(x, y)
+                }
                 started = true;
             }
             let _ = cr.stroke();

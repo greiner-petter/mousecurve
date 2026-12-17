@@ -60,10 +60,7 @@ pub fn present(
     }
 
     let startup = adw::PreferencesGroup::builder().title("Startup").build();
-    let login = adw::SwitchRow::builder()
-        .title("Start at Login")
-        .active(service::starts_at_login())
-        .build();
+    let login = adw::SwitchRow::builder().title("Start at Login").active(service::starts_at_login()).build();
     super::info::add(&login, "Keeps your curve applied after this window closes.");
     login.connect_active_notify(|row| {
         if !service::set_starts_at_login(row.is_active()) {
