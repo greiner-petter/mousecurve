@@ -1,5 +1,9 @@
 # Build and install from this checkout: makepkg -si
 
+# makepkg works in $startdir/src by default, which is the Rust source
+# directory here, so keep its build tree under target/ instead.
+BUILDDIR="$startdir/target/makepkg"
+
 pkgname=mousecurve
 pkgver=0.2.0
 pkgrel=1
@@ -8,16 +12,8 @@ arch=('x86_64' 'aarch64')
 url='https://github.com/greiner-petter/mousecurve'
 license=('MIT')
 depends=('gcc-libs' 'glibc' 'glib2' 'gtk4' 'libadwaita' 'systemd-libs')
-makedepends=('cargo' 'git')
+makedepends=('cargo')
 conflicts=('mousecurve-git')
-
-pkgver() {
-  cd "$startdir"
-  printf '%s.r%s.g%s' \
-    "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n1)" \
-    "$(git rev-list --count HEAD)" \
-    "$(git rev-parse --short=7 HEAD)"
-}
 
 build() {
   cd "$startdir"
