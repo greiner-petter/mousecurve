@@ -3,7 +3,7 @@
 
 use super::service;
 use adw::prelude::*;
-use mousecurve::config::{MouseIdentity, Settings};
+use mousecurve::config::{MouseIdentity, MouseSettings, Settings};
 use mousecurve::ipc;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -111,7 +111,7 @@ fn mouse_row(entry: Entry, settings: &Rc<RefCell<Settings>>, save: &Save) -> adw
     let edit = {
         let settings = Rc::clone(settings);
         let save = Rc::clone(save);
-        move |change: &dyn Fn(&mut mousecurve::config::MouseSettings)| {
+        move |change: &dyn Fn(&mut MouseSettings)| {
             change(settings.borrow_mut().mouse_mut(&identity));
             save();
         }

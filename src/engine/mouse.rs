@@ -157,16 +157,14 @@ impl Mouse {
                 self.frame.dy = self.frame.dy.saturating_add(event.value());
                 Ok(None)
             }
-            (EventType::KEY, code) => {
-                if event.value() == 0 {
-                    self.pressed.remove(KeyCode::new(code));
-                } else {
-                    self.pressed.insert(KeyCode::new(code));
+            (event_type, code) => {
+                if event_type == EventType::KEY {
+                    if event.value() == 0 {
+                        self.pressed.remove(KeyCode::new(code));
+                    } else {
+                        self.pressed.insert(KeyCode::new(code));
+                    }
                 }
-                self.frame.passthrough.push(event);
-                Ok(None)
-            }
-            _ => {
                 self.frame.passthrough.push(event);
                 Ok(None)
             }

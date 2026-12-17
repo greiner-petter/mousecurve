@@ -28,7 +28,7 @@ pub fn starts_at_login() -> bool {
 }
 
 pub fn set_starts_at_login(enabled: bool) -> bool {
-    if enabled { systemctl(&["unmask"]) && systemctl(&["start"]) } else { systemctl(&["mask", "--now"]) }
+    if enabled { start() } else { systemctl(&["mask", "--now"]) }
 }
 
 pub fn start() -> bool {

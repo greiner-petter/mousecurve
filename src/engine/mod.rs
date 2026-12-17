@@ -18,7 +18,7 @@ use mousecurve::ipc::{self, Message, Status};
 use poller::Poller;
 use server::{Request, Server};
 use std::collections::HashMap;
-use std::io;
+use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
@@ -189,7 +189,7 @@ impl Engine {
         // Dropping the server closes every window; they find the new engine.
         self.server = None;
         self.status = Status::default();
-        std::io::Write::write_all(&mut successor, Message::SteppedAside.to_line().as_bytes())?;
+        successor.write_all(Message::SteppedAside.to_line().as_bytes())?;
         // It was watched as a window until now.
         self.poller.remove(successor.as_raw_fd())?;
         self.poller.add(successor.as_raw_fd(), SUCCESSOR_TOKEN)?;
