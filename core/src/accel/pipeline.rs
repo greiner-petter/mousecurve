@@ -47,7 +47,7 @@ impl Pipeline {
         }
     }
 
-    pub fn report_time(&self, elapsed_ms: f64) -> f64 {
+    pub(crate) fn report_time(&self, elapsed_ms: f64) -> f64 {
         let (min, max) = self.time_range;
         // Not `clamp`, which panics when a slow polling rate puts min above max.
         elapsed_ms.max(min).min(max)

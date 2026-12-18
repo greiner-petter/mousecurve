@@ -117,7 +117,7 @@ pub struct Profile {
 }
 
 impl Profile {
-    pub fn args(&self, axis: Axis) -> &AccelArgs {
+    pub(crate) fn args(&self, axis: Axis) -> &AccelArgs {
         match axis {
             Axis::X => &self.accel_x,
             Axis::Y => &self.accel_y,

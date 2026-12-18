@@ -73,7 +73,7 @@ impl Source {
     }
 }
 
-pub struct Imported {
+pub(crate) struct Imported {
     pub name: String,
     pub curve: Profile,
     pub mice: Vec<MouseSettings>,
@@ -85,7 +85,7 @@ pub fn path() -> anyhow::Result<PathBuf> {
 }
 
 impl Config {
-    pub fn parse(text: &str) -> anyhow::Result<Self> {
+    pub(crate) fn parse(text: &str) -> anyhow::Result<Self> {
         let config: Config = toml::from_str(text)?;
         validate_profile(&config.curve).context("the curve")?;
         for mouse in &config.mice {

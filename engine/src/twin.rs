@@ -10,7 +10,6 @@ const MAX_NAME_BYTES: usize = 79;
 
 pub struct Twin {
     device: VirtualDevice,
-    node: String,
 }
 
 fn twin_name(source_name: &str) -> String {
@@ -52,17 +51,7 @@ impl Twin {
         if let Some(misc) = source.misc_properties() {
             builder = builder.with_msc(misc)?;
         }
-        let mut device = builder.build()?;
-        let node = device
-            .enumerate_dev_nodes_blocking()?
-            .filter_map(Result::ok)
-            .find_map(|path| path.file_name()?.to_str().filter(|n| n.starts_with("event")).map(str::to_owned))
-            .unwrap_or_default();
-        Ok(Self { device, node })
-    }
-
-    pub fn node(&self) -> &str {
-        &self.node
+        Ok(Self { device: builder.build()? })
     }
 
     pub fn emit(&self, events: &[InputEvent]) -> io::Result<()> {

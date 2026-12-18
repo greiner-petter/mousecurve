@@ -32,7 +32,6 @@ pub struct Mouse {
     pub accelerated: bool,
     #[serde(default)]
     pub held_elsewhere: bool,
-    pub virtual_node: String,
 }
 
 impl Message {

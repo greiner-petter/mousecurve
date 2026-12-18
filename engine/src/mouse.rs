@@ -87,7 +87,6 @@ impl Mouse {
             name: self.identity.name.clone(),
             accelerated: self.twin.is_some(),
             held_elsewhere: self.held_elsewhere,
-            virtual_node: self.twin.as_ref().map(|t| t.node().to_owned()).unwrap_or_default(),
         }
     }
 
