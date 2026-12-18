@@ -6,8 +6,10 @@ mod natural;
 mod power;
 mod synchronous;
 
-use crate::accel::{AccelArgs, Mode};
+use crate::accel::{AccelArgs, Axis, Mode, Profile};
 use gain::GainTable;
+
+const DERIVATIVE_STEP: f64 = 1e-3;
 
 pub struct Curve(Box<dyn Fn(f64) -> f64 + Send + Sync>);
 
@@ -58,4 +60,36 @@ impl Curve {
     pub fn weighted_sensitivity(&self, speed: f64, range_weight: f64) -> f64 {
         1.0 + (self.sensitivity(speed) - 1.0) * range_weight
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CurvePoint {
+    pub input_speed: f64,
+    pub sensitivity: f64,
+    pub output_speed: f64,
+    pub gain: f64,
+}
+
+pub fn sample_curve(profile: &Profile, axis: Axis, speeds: impl IntoIterator<Item = f64>) -> Vec<CurvePoint> {
+    let curve = Curve::new(profile.args(axis));
+    let (range_weight, axis_ratio) = match axis {
+        Axis::X => (profile.range_weights.x, 1.0),
+        Axis::Y => (profile.range_weights.y, profile.yx_ratio),
+    };
+    let output_factor = profile.sensitivity * axis_ratio;
+    let sensitivity = |speed: f64| curve.weighted_sensitivity(speed, range_weight) * output_factor;
+    let output_speed = |speed: f64| sensitivity(speed) * speed;
+    speeds
+        .into_iter()
+        .map(|speed| {
+            let low = (speed - DERIVATIVE_STEP).max(0.0);
+            let high = speed + DERIVATIVE_STEP;
+            CurvePoint {
+                input_speed: speed,
+                sensitivity: sensitivity(speed),
+                output_speed: output_speed(speed),
+                gain: (output_speed(high) - output_speed(low)) / (high - low),
+            }
+        })
+        .collect()
 }
