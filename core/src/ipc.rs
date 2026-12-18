@@ -1,8 +1,3 @@
-#[cfg(test)]
-mod tests {
-    mod ipc;
-}
-
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;

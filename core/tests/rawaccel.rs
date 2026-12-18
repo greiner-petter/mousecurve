@@ -1,5 +1,18 @@
-use crate::accel::{CapMode, Mode};
-use crate::config::rawaccel;
+use mousecurve_core::accel::Profile;
+use mousecurve_core::accel::{CapMode, Mode};
+use mousecurve_core::config::{Config, MouseSettings, Source};
+
+struct Imported {
+    name: String,
+    curve: Profile,
+    mice: Vec<MouseSettings>,
+}
+
+fn import(text: &str) -> anyhow::Result<Imported> {
+    let mut config = Config::default();
+    let name = config.import(Source::RawAccel, text)?;
+    Ok(Imported { name, curve: config.curve, mice: config.mice })
+}
 
 const RAW_ACCEL_SETTINGS: &str = r#"{
   "version": "1.7.1",
@@ -75,7 +88,7 @@ const RAW_ACCEL_SETTINGS: &str = r#"{
 
 #[test]
 fn imports_raw_accel_settings() {
-    let imported = rawaccel::import(RAW_ACCEL_SETTINGS).unwrap();
+    let imported = import(RAW_ACCEL_SETTINGS).unwrap();
     let profile = &imported.curve;
     assert_eq!(imported.name, "default");
     assert_eq!(profile.accel_x.mode, Mode::Classic);
@@ -95,7 +108,7 @@ fn imports_raw_accel_settings() {
 
 #[test]
 fn rejects_invalid_json() {
-    assert!(rawaccel::import("{ not json").is_err());
+    assert!(import("{ not json").is_err());
 }
 
 #[test]
@@ -105,5 +118,5 @@ fn only_the_first_profile_counts() {
         "\"profiles\": [{ \"name\": \"first\" }, { \"name\": \"broken\", \"Output DPI\": 0.0 },",
         1,
     );
-    assert_eq!(rawaccel::import(&broken_second).unwrap().name, "first");
+    assert_eq!(import(&broken_second).unwrap().name, "first");
 }

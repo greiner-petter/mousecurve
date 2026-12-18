@@ -1,4 +1,4 @@
-use crate::ipc::{Message, Request, Status};
+use mousecurve_core::ipc::{Message, Request, Status};
 
 #[test]
 fn requests_round_trip_and_keep_the_old_step_aside_line() {

@@ -1,4 +1,5 @@
-use crate::accel::{AccelArgs, DeviceTiming, Mode, Profile, SpeedArgs, validate_profile, validate_timing};
+use mousecurve_core::accel::{AccelArgs, Mode, Profile, SpeedArgs, validate_profile};
+use mousecurve_core::config::Config;
 
 #[test]
 fn default_profile_is_valid() {
@@ -50,6 +51,7 @@ fn non_finite_numbers_are_rejected() {
 
 #[test]
 fn timing_range_must_be_ordered() {
-    let timing = DeviceTiming { time_min_ms: 5.0, time_max_ms: 1.0, ..DeviceTiming::default() };
-    assert_eq!(validate_timing(&timing).unwrap_err().to_string(), "maximum time is less than minimum time");
+    let text = "[[mouse]]\nvendor = 1\nproduct = 2\ntime_min_ms = 5.0\ntime_max_ms = 1.0\n";
+    let error = Config::parse(text).unwrap_err();
+    assert_eq!(format!("{error:#}"), "mouse 0001:0002: maximum time is less than minimum time");
 }

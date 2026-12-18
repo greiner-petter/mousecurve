@@ -1,10 +1,4 @@
 mod rawaccel;
-#[cfg(test)]
-mod tests {
-    mod config;
-    mod rawaccel;
-    mod yeetmouse;
-}
 mod yeetmouse;
 
 use crate::accel::{DeviceTiming, Profile, validate_profile, validate_timing};

@@ -1,5 +1,5 @@
-use crate::accel::{AccelArgs, Mode, Profile};
-use crate::config::{Config, MouseIdentity, MouseSettings};
+use mousecurve_core::accel::{AccelArgs, Mode, Profile};
+use mousecurve_core::config::{Config, MouseIdentity, MouseSettings};
 use std::path::PathBuf;
 use tempfile::TempDir;
 

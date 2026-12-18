@@ -1,6 +1,18 @@
-use crate::accel::{Axis, Mode, sample_curve};
-use crate::config::yeetmouse;
+use mousecurve_core::accel::Profile;
+use mousecurve_core::accel::{Axis, Mode, sample_curve};
+use mousecurve_core::config::{Config, Source};
 use std::f64::consts::TAU;
+
+struct Imported {
+    name: String,
+    curve: Profile,
+}
+
+fn import(text: &str) -> anyhow::Result<Imported> {
+    let mut config = Config::default();
+    let name = config.import(Source::YeetMouse, text)?;
+    Ok(Imported { name, curve: config.curve })
+}
 
 /// YeetMouse's driver formulas (driver/accel_modes.c), as the reference.
 fn reference(mode: &str, a: f64, e: f64, m: f64, k: f64, smooth: bool) -> impl Fn(f64) -> f64 {
@@ -76,7 +88,7 @@ fn settings(mode: &str, a: f64, e: f64, m: f64, k: f64, smooth: bool, extra: &st
 }
 
 fn largest_difference(text: &str, expected: impl Fn(f64) -> f64) -> f64 {
-    let profile = yeetmouse::import(text).unwrap().curve;
+    let profile = import(text).unwrap().curve;
     let speeds: Vec<f64> = (0..400).map(|i| f64::from(i) * 0.25 + 0.125).collect();
     let points = sample_curve(&profile, Axis::X, speeds);
     points
@@ -116,26 +128,26 @@ fn global_settings_fall_back_to_points() {
         let inner = x.min(60.0) - 2.0;
         classic(if inner > 0.0 { inner } else { 0.01 }).min(3.0)
     };
-    assert_eq!(yeetmouse::import(&text).unwrap().curve.accel_x.mode, Mode::Lookup);
+    assert_eq!(import(&text).unwrap().curve.accel_x.mode, Mode::Lookup);
     let difference = largest_difference(&text, expected);
     assert!(difference < 1e-3, "differs by {difference}");
 }
 
 #[test]
 fn reads_names_numbers_and_lookup_points() {
-    let imported = yeetmouse::import("sens=1.5\nratioYX=0.8\naccelMode=6\nLUT_size=2\nLUT_data=1,1;10,1.5;\n").unwrap();
+    let imported = import("sens=1.5\nratioYX=0.8\naccelMode=6\nLUT_size=2\nLUT_data=1,1;10,1.5;\n").unwrap();
     assert_eq!(imported.name, "YeetMouse");
     assert_eq!(imported.curve.accel_x.mode, Mode::Lookup);
     assert_eq!(imported.curve.accel_x.lookup_points, vec![[1.0, 1.0], [10.0, 1.5]]);
     assert_eq!((imported.curve.sensitivity, imported.curve.yx_ratio), (1.5, 0.8));
     let synchronous =
-        yeetmouse::import("accelMode=AccelMode_Synchronous\naccel=8\nexponent=1\nmidpoint=0.5\nmotivity=1.6").unwrap();
+        import("accelMode=AccelMode_Synchronous\naccel=8\nexponent=1\nmidpoint=0.5\nmotivity=1.6").unwrap();
     assert_eq!(synchronous.curve.accel_x.mode, Mode::Synchronous);
     assert_eq!(synchronous.curve.accel_x.sync_speed, 8.0);
 }
 
 #[test]
 fn rejects_other_files() {
-    assert!(yeetmouse::import("hello world").is_err());
-    assert!(yeetmouse::import("accelMode=AccelMode_Unknown").is_err());
+    assert!(import("hello world").is_err());
+    assert!(import("accelMode=AccelMode_Unknown").is_err());
 }
