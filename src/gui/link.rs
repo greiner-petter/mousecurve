@@ -1,9 +1,9 @@
 //! Listens to the engine. Reconnects on its own when the engine restarts.
 
+use crate::ipc::{self, Message};
 use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
-use mousecurve::ipc::{self, Message};
 use std::time::Duration;
 
 const RETRY: Duration = Duration::from_millis(500);

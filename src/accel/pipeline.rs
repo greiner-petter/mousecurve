@@ -60,10 +60,6 @@ impl Pipeline {
         }
     }
 
-    pub fn profile(&self) -> &Profile {
-        self.accelerator.profile()
-    }
-
     pub fn report_time(&self, elapsed_ms: f64) -> f64 {
         let (min, max) = self.time_range;
         if self.measure_time { elapsed_ms.max(min).min(max) } else { min }
@@ -71,13 +67,13 @@ impl Pipeline {
 
     pub fn process(&mut self, counts: (i32, i32), elapsed_ms: f64) -> Motion {
         let input = Vec2::new(f64::from(counts.0), f64::from(counts.1));
-        if input.is_zero() {
+        if input == Vec2::ZERO {
             return Motion { counts, input_speed: 0.0, output_speed: 0.0 };
         }
         let time = self.report_time(elapsed_ms);
         let output = self.accelerator.apply(input, self.dpi_factor, time);
-        let input_speed = input.magnitude() * self.dpi_factor / time;
-        let output_speed = output.magnitude() / time;
+        let input_speed = input.length() * self.dpi_factor / time;
+        let output_speed = output.length() / time;
         let carried = Vec2::new(output.x + self.carry.x, output.y + self.carry.y);
         let whole = Vec2::new(carried.x.trunc(), carried.y.trunc());
         let carry = Vec2::new(carried.x - whole.x, carried.y - whole.y);

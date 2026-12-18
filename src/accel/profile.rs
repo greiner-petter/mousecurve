@@ -116,9 +116,6 @@ impl Default for SpeedArgs {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
-    /// Comes from the profile's file name, so it is not stored inside the file.
-    #[serde(skip)]
-    pub name: String,
     pub domain_weights: Vec2,
     pub range_weights: Vec2,
     pub accel_x: AccelArgs,
@@ -137,7 +134,6 @@ pub struct Profile {
 impl Default for Profile {
     fn default() -> Self {
         Self {
-            name: "Default".into(),
             domain_weights: Vec2::splat(1.0),
             range_weights: Vec2::splat(1.0),
             accel_x: AccelArgs::default(),

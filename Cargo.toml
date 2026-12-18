@@ -22,6 +22,8 @@ clap = { version = "4", features = ["derive"] }
 pangocairo = "0.22"
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+libm = "0.2.16"
+glam = { version = "0.34.3", features = ["serde"] }
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

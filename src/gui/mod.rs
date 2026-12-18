@@ -1,5 +1,6 @@
 //! The window. It edits files; the engine follows them.
 
+mod controls;
 mod desktop;
 mod editor;
 mod graph;
@@ -9,8 +10,8 @@ mod mice;
 mod service;
 mod window;
 
+use crate::config::{self, Config};
 use adw::prelude::*;
-use mousecurve::config::{self, Paths};
 use std::cell::RefCell;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
@@ -47,13 +48,9 @@ fn show_problem(application: &adw::Application, title: &str, description: &str) 
 }
 
 fn open_window(application: &adw::Application) -> Option<Rc<Window>> {
-    let loaded = Paths::locate().and_then(|paths| {
-        config::prepare(&paths)?;
-        let (settings, profile) = config::load_active(&paths)?;
-        Ok((paths, settings, profile))
-    });
+    let loaded = config::path().and_then(|path| Ok((Config::load(&path)?, path)));
     match loaded {
-        Ok((paths, settings, profile)) => Some(Window::new(application, paths, settings, profile)),
+        Ok((config, path)) => Some(Window::new(application, path, config)),
         Err(error) => {
             show_problem(
                 application,
@@ -91,6 +88,7 @@ fn stop_own_engine(mut engine: Child) {
 pub fn run() {
     let engine = if DEVELOPMENT { start_own_engine() } else { None };
     let application = adw::Application::builder().application_id(APPLICATION_ID).build();
+    application.connect_startup(|_| controls::install_css());
     let window: Rc<RefCell<Option<Rc<Window>>>> = Rc::default();
     application.connect_activate(move |application| {
         if window.borrow().is_none() {

@@ -1,5 +1,4 @@
 use crate::accel::AccelArgs;
-use crate::accel::float::lerp;
 
 #[derive(Clone, Debug)]
 pub struct Lookup {
@@ -42,7 +41,10 @@ impl Lookup {
             let (bx, by) = self.points[low as usize];
             let (ax, bx) = (f64::from(ax), f64::from(bx));
             let t = (x - ax) / (bx - ax);
-            return self.finish(lerp(f64::from(ay), f64::from(by), t), x);
+            let (ay, by) = (f64::from(ay), f64::from(by));
+            // Never past the next point, as C++'s std::lerp guarantees.
+            let y = ay + t * (by - ay);
+            return self.finish(if (t > 1.0) == (ay < by) { y.max(by) } else { y.min(by) }, x);
         }
         self.finish(f64::from(first_y), f64::from(first_x))
     }

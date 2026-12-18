@@ -11,22 +11,17 @@ use jump::{JumpGain, JumpLegacy};
 use lookup::Lookup;
 use natural::{NaturalGain, NaturalLegacy};
 use power::{PowerGain, PowerLegacy};
+use std::sync::Arc;
 use synchronous::{SynchronousGain, SynchronousLegacy};
 
-#[derive(Clone, Debug)]
-pub enum Curve {
-    NoAccel,
-    ClassicGain(ClassicGain),
-    ClassicLegacy(ClassicLegacy),
-    JumpGain(JumpGain),
-    JumpLegacy(JumpLegacy),
-    NaturalGain(NaturalGain),
-    NaturalLegacy(NaturalLegacy),
-    PowerGain(PowerGain),
-    PowerLegacy(PowerLegacy),
-    SynchronousGain(SynchronousGain),
-    SynchronousLegacy(SynchronousLegacy),
-    Lookup(Lookup),
+/// Sensitivity as a function of speed.
+#[derive(Clone)]
+pub struct Curve(Arc<dyn Fn(f64) -> f64 + Send + Sync>);
+
+impl std::fmt::Debug for Curve {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        f.write_str("Curve")
+    }
 }
 
 /// Raw Accel 1.5's Motivity sigmoid, exp(ln(m) · tanh(e^g · ln(x/mid) / 2)),
@@ -44,38 +39,31 @@ fn motivity_as_synchronous(args: &AccelArgs) -> AccelArgs {
 
 impl Curve {
     pub fn new(args: &AccelArgs) -> Self {
+        macro_rules! curve {
+            ($kind:ident) => {{
+                let curve = $kind::new(args);
+                Curve(Arc::new(move |speed| curve.sensitivity(speed)))
+            }};
+        }
         match (args.mode, args.gain) {
-            (Mode::NoAccel, _) => Curve::NoAccel,
-            (Mode::Classic, true) => Curve::ClassicGain(ClassicGain::new(args)),
-            (Mode::Classic, false) => Curve::ClassicLegacy(ClassicLegacy::new(args)),
-            (Mode::Jump, true) => Curve::JumpGain(JumpGain::new(args)),
-            (Mode::Jump, false) => Curve::JumpLegacy(JumpLegacy::new(args)),
-            (Mode::Natural, true) => Curve::NaturalGain(NaturalGain::new(args)),
-            (Mode::Natural, false) => Curve::NaturalLegacy(NaturalLegacy::new(args)),
-            (Mode::Power, true) => Curve::PowerGain(PowerGain::new(args)),
-            (Mode::Power, false) => Curve::PowerLegacy(PowerLegacy::new(args)),
-            (Mode::Synchronous, true) => Curve::SynchronousGain(SynchronousGain::new(args)),
-            (Mode::Synchronous, false) => Curve::SynchronousLegacy(SynchronousLegacy::new(args)),
+            (Mode::NoAccel, _) => Curve(Arc::new(|_| 1.0)),
+            (Mode::Classic, true) => curve!(ClassicGain),
+            (Mode::Classic, false) => curve!(ClassicLegacy),
+            (Mode::Jump, true) => curve!(JumpGain),
+            (Mode::Jump, false) => curve!(JumpLegacy),
+            (Mode::Natural, true) => curve!(NaturalGain),
+            (Mode::Natural, false) => curve!(NaturalLegacy),
+            (Mode::Power, true) => curve!(PowerGain),
+            (Mode::Power, false) => curve!(PowerLegacy),
+            (Mode::Synchronous, true) => curve!(SynchronousGain),
+            (Mode::Synchronous, false) => curve!(SynchronousLegacy),
             (Mode::Motivity, _) => Curve::new(&motivity_as_synchronous(args)),
-            (Mode::Lookup, _) => Curve::Lookup(Lookup::new(args)),
+            (Mode::Lookup, _) => curve!(Lookup),
         }
     }
 
     pub fn sensitivity(&self, speed: f64) -> f64 {
-        match self {
-            Curve::NoAccel => 1.0,
-            Curve::ClassicGain(c) => c.sensitivity(speed),
-            Curve::ClassicLegacy(c) => c.sensitivity(speed),
-            Curve::JumpGain(c) => c.sensitivity(speed),
-            Curve::JumpLegacy(c) => c.sensitivity(speed),
-            Curve::NaturalGain(c) => c.sensitivity(speed),
-            Curve::NaturalLegacy(c) => c.sensitivity(speed),
-            Curve::PowerGain(c) => c.sensitivity(speed),
-            Curve::PowerLegacy(c) => c.sensitivity(speed),
-            Curve::SynchronousGain(c) => c.sensitivity(speed),
-            Curve::SynchronousLegacy(c) => c.sensitivity(speed),
-            Curve::Lookup(c) => c.sensitivity(speed),
-        }
+        (self.0)(speed)
     }
 
     pub fn weighted_sensitivity(&self, speed: f64, range_weight: f64) -> f64 {

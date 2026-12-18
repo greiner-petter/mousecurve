@@ -1,4 +1,4 @@
-use mousecurve::accel::{AccelArgs, Axis, CapMode, Curve, Mode, Profile, Vec2, sample_curve};
+use crate::accel::{AccelArgs, Axis, CapMode, Curve, Mode, Profile, Vec2, sample_curve};
 
 fn args(mode: Mode, gain: bool) -> AccelArgs {
     AccelArgs { mode, gain, ..AccelArgs::default() }

@@ -231,7 +231,6 @@ impl From<&RawAccelArgs> for AccelArgs {
 impl From<&RawProfile> for Profile {
     fn from(raw: &RawProfile) -> Self {
         Profile {
-            name: raw.name.clone(),
             domain_weights: raw.domain.into(),
             range_weights: raw.range.into(),
             accel_x: (&raw.args_x).into(),
@@ -313,7 +312,7 @@ impl From<&AccelArgs> for RawAccelArgs {
 impl From<&Profile> for RawProfile {
     fn from(profile: &Profile) -> Self {
         RawProfile {
-            name: profile.name.clone(),
+            name: String::new(),
             domain: profile.domain_weights.into(),
             range: profile.range_weights.into(),
             args_x: (&profile.accel_x).into(),
@@ -365,7 +364,8 @@ fn windows_id_to_match(id: &str) -> Option<(u16, u16)> {
 /// What a Raw Accel settings file holds, in mousecurve's terms.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Imported {
-    pub profiles: Vec<Profile>,
+    /// Each curve with its name.
+    pub profiles: Vec<(String, Profile)>,
     pub mice: Vec<MouseSettings>,
 }
 
@@ -380,9 +380,9 @@ pub fn import(json: &str) -> anyhow::Result<Imported> {
             Some(MouseSettings { name: String::new(), vendor: matcher.0, product: matcher.1, enabled, timing })
         })
         .collect();
-    let profiles = raw.profiles.iter().map(Profile::from).collect::<Vec<_>>();
-    for profile in &profiles {
-        super::profiles::validate(profile).with_context(|| format!("profile \"{}\"", profile.name))?;
+    let profiles = raw.profiles.iter().map(|raw| (raw.name.clone(), Profile::from(raw))).collect::<Vec<_>>();
+    for (name, profile) in &profiles {
+        super::check_curve(profile).with_context(|| format!("profile \"{name}\""))?;
     }
     Ok(Imported { profiles, mice })
 }

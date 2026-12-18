@@ -1,7 +1,5 @@
-use mousecurve::accel::{
-    AccelArgs, Axis, CurveProblem, DeviceTiming, Mode, Profile, SpeedArgs, ValidationError, validate_profile,
-    validate_timing,
-};
+use crate::accel::validation::{CurveProblem, ValidationError};
+use crate::accel::{AccelArgs, Axis, DeviceTiming, Mode, Profile, SpeedArgs, validate_profile, validate_timing};
 
 #[test]
 fn default_profile_is_valid() {

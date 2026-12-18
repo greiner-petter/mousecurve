@@ -1,9 +1,10 @@
 //! The curve, with a dot that follows the mouse while it moves.
 
+use crate::accel::{Axis, CurvePoint, Profile, sample_curve};
+use crate::config::Config;
 use gtk::cairo::Context;
 use gtk::glib;
 use gtk::prelude::*;
-use mousecurve::accel::{Axis, CurvePoint, Profile, sample_curve};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -16,22 +17,15 @@ pub enum View {
 }
 
 impl View {
-    const ALL: [View; 3] = [View::Sensitivity, View::Velocity, View::Gain];
+    /// Each view with its name and what it shows.
+    const ALL: [(View, &str, &str); 3] = [
+        (View::Sensitivity, "Sensitivity", "How much each movement is multiplied"),
+        (View::Velocity, "Output Speed", "How fast the pointer moves for a given hand speed"),
+        (View::Gain, "Gain", "How much the pointer speeds up when your hand speeds up"),
+    ];
 
     fn label(self) -> &'static str {
-        match self {
-            View::Sensitivity => "Sensitivity",
-            View::Velocity => "Output Speed",
-            View::Gain => "Gain",
-        }
-    }
-
-    fn tooltip(self) -> &'static str {
-        match self {
-            View::Sensitivity => "How much each movement is multiplied",
-            View::Velocity => "How fast the pointer moves for a given hand speed",
-            View::Gain => "How much the pointer speeds up when your hand speeds up",
-        }
+        View::ALL.iter().find(|(view, ..)| *view == self).map_or("", |(_, label, _)| label)
     }
 
     fn value(self, point: &CurvePoint) -> f64 {
@@ -46,10 +40,14 @@ impl View {
 const SAMPLES: u32 = 320;
 const DEFAULT_SPEED_RANGE: f64 = 40.0;
 const MARGIN_LEFT: f64 = 40.0;
-const MARGIN_BOTTOM: f64 = 40.0;
+const MARGIN_BOTTOM: f64 = 44.0;
 const MARGIN_TOP: f64 = 8.0;
 const MARGIN_RIGHT: f64 = 18.0;
-pub const VERTICAL_CURVE_COLOR: (f64, f64, f64) = (0.9, 0.38, 0.0);
+/// With separate curves, neither is the accent color, which also marks the
+/// selected controls: horizontal is teal and vertical orange, a pair that
+/// stays apart for colorblind eyes too.
+const HORIZONTAL_COLOR: (f64, f64, f64) = (0.0, 0.659, 0.533);
+const VERTICAL_COLOR: (f64, f64, f64) = (0.906, 0.4, 0.141);
 const SIDE_BY_SIDE_HEIGHT: i32 = 220;
 /// Height over width of the plot when it sits above the controls.
 const STACKED_ASPECT: f64 = 0.8;
@@ -93,15 +91,6 @@ impl Viewport {
     }
 }
 
-/// Where the readout above the plot takes its value from.
-#[derive(Clone, Copy)]
-enum Probe {
-    /// The mouse, while it moves.
-    Live,
-    /// The pointer, while dragging along the plot.
-    Reading,
-}
-
 struct LiveDot {
     target: f64,
     shown: f64,
@@ -117,7 +106,7 @@ pub struct Graph {
     detail: gtk::Label,
     /// The input speed under the pointer while dragging.
     reading: Cell<Option<f64>>,
-    profile: Rc<RefCell<Profile>>,
+    config: Rc<RefCell<Config>>,
     view: Cell<View>,
     speed_range: Cell<f64>,
     /// Set once the user zooms or pans; until then the plot fits itself.
@@ -200,17 +189,31 @@ fn rgb(color: &gtk::gdk::RGBA) -> (f64, f64, f64) {
     (f64::from(color.red()), f64::from(color.green()), f64::from(color.blue()))
 }
 
+/// A curve's color: the accent when it is the only one.
+fn curve_color(axis: Axis, separate: bool, accent: (f64, f64, f64)) -> (f64, f64, f64) {
+    match (separate, axis) {
+        (false, _) => accent,
+        (true, Axis::X) => HORIZONTAL_COLOR,
+        (true, Axis::Y) => VERTICAL_COLOR,
+    }
+}
+
 impl Graph {
-    pub fn new(profile: Rc<RefCell<Profile>>) -> Rc<Self> {
+    /// The curve, out of the shared settings.
+    fn profile(&self) -> std::cell::Ref<'_, Profile> {
+        std::cell::Ref::map(self.config.borrow(), |config| &config.curve)
+    }
+
+    pub fn new(config: Rc<RefCell<Config>>) -> Rc<Self> {
         // The area carries the accent style class so its color is the
         // accent color; the grid takes the plain text color from its parent.
         let area = gtk::DrawingArea::builder().content_height(SIDE_BY_SIDE_HEIGHT).hexpand(true).vexpand(true).build();
         area.add_css_class("accent");
-        let switcher = gtk::Box::builder().css_classes(["linked"]).valign(gtk::Align::Center).build();
+        let switcher = gtk::Box::builder().css_classes(["segmented"]).valign(gtk::Align::Center).build();
         let reset_zoom = gtk::Button::builder()
             .label("Fit")
             .tooltip_text("Fit the graph to the curve again")
-            .css_classes(["flat", "small"])
+            .css_classes(["flat"])
             .valign(gtk::Align::Center)
             .visible(false)
             .build();
@@ -226,12 +229,14 @@ impl Graph {
         let detail = gtk::Label::builder()
             .xalign(0.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .margin_start(16)
+            .margin_start(12)
             .margin_end(12)
             .margin_bottom(4)
             .css_classes(["caption", "dim-label", "numeric"])
             .build();
-        let header = gtk::Box::builder().spacing(10).margin_top(12).margin_start(16).margin_end(12).build();
+        // The same insets as the rows beside it: 10px from the top, 12px
+        // from the sides.
+        let header = gtk::Box::builder().spacing(10).margin_top(10).margin_start(12).margin_end(12).build();
         let controls = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
         controls.append(&reset_zoom);
         controls.append(&switcher);
@@ -243,10 +248,11 @@ impl Graph {
         card.append(&area);
         let root = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
+            .hexpand(true)
             .margin_top(12)
             .margin_bottom(12)
             .margin_start(12)
-            .margin_end(12)
+            .margin_end(6)
             .build();
         root.append(&card);
 
@@ -257,7 +263,7 @@ impl Graph {
             value,
             detail,
             reading: Cell::new(None),
-            profile,
+            config,
             view: Cell::new(View::Sensitivity),
             speed_range: Cell::new(DEFAULT_SPEED_RANGE),
             manual: Cell::new(None),
@@ -269,12 +275,8 @@ impl Graph {
         });
 
         let mut first: Option<gtk::ToggleButton> = None;
-        for view in View::ALL {
-            let button = gtk::ToggleButton::builder()
-                .label(view.label())
-                .tooltip_text(view.tooltip())
-                .css_classes(["small"])
-                .build();
+        for (view, label, tooltip) in View::ALL {
+            let button = gtk::ToggleButton::builder().label(label).tooltip_text(tooltip).build();
             button.set_active(view == View::Sensitivity);
             if let Some(first) = &first {
                 button.set_group(Some(first));
@@ -414,6 +416,12 @@ impl Graph {
     /// Whether the graph sits above the controls rather than beside them.
     pub fn set_stacked(&self, stacked: bool) {
         self.stacked.set(stacked);
+        // Stacked, it sits in the controls' column, which has the margins.
+        let margin = if stacked { 0 } else { 12 };
+        self.root.set_margin_top(margin);
+        self.root.set_margin_bottom(margin);
+        self.root.set_margin_start(margin);
+        self.root.set_margin_end(if stacked { 0 } else { 6 });
         self.area.set_vexpand(!stacked);
         if !stacked {
             self.area.set_content_height(SIDE_BY_SIDE_HEIGHT);
@@ -435,48 +443,53 @@ impl Graph {
     }
 
     /// The speed the readout and the markers describe: the pointer's while
-    /// dragging, else the mouse's while it moves.
-    fn probe(&self) -> Option<(Probe, f64)> {
+    /// dragging, else the mouse's while it moves, with whether it is the
+    /// mouse's.
+    fn probe(&self) -> Option<(bool, f64)> {
         if let Some(speed) = self.reading.get() {
-            return Some((Probe::Reading, speed));
+            return Some((false, speed));
         }
-        self.dot.borrow().as_ref().map(|dot| (Probe::Live, dot.shown))
+        self.dot.borrow().as_ref().map(|dot| (true, dot.shown))
     }
 
     fn update_readout(&self) {
         let view = self.view.get();
-        let Some((probe, speed)) = self.probe() else {
+        let Some((live, speed)) = self.probe() else {
             self.value.set_label(view.label());
             self.detail.set_label("Drag to read values · right-drag to move · scroll to zoom");
             return;
         };
-        let profile = self.profile.borrow();
+        let profile = self.profile();
         let format = |value: f64| match view {
             View::Sensitivity => format!("{value:.2}×"),
             View::Velocity => format!("{value:.1} counts/ms"),
             View::Gain => format!("{value:.2}"),
         };
-        // One value per curve; the vertical one in its graph color.
-        let values: Vec<String> = profile
-            .curve_axes()
+        // One value per curve. Split, each gets a dot in its curve's color;
+        // the numbers stay in the text color so they read well.
+        let axes = profile.curve_axes();
+        let values: Vec<String> = axes
             .iter()
             .filter_map(|&axis| {
                 let point = sample_curve(&profile, axis, [speed]).into_iter().next()?;
                 let text = glib::markup_escape_text(&format(view.value(&point)));
-                Some(if axis == Axis::X {
+                Some(if axes.len() == 1 {
                     text.to_string()
                 } else {
-                    let (r, g, b) = VERTICAL_CURVE_COLOR;
+                    let (r, g, b) = curve_color(axis, true, (0.0, 0.0, 0.0));
                     let hex = |c: f64| (c * 255.0).round() as u8;
-                    format!("<span foreground=\"#{:02x}{:02x}{:02x}\">{text}</span>", hex(r), hex(g), hex(b))
+                    format!(
+                        "<span foreground=\"#{:02x}{:02x}{:02x}\" size=\"80%\" rise=\"1pt\">●</span> {text}",
+                        hex(r),
+                        hex(g),
+                        hex(b)
+                    )
                 })
             })
             .collect();
-        self.value.set_markup(&values.join("  "));
-        self.detail.set_label(&match probe {
-            Probe::Live => format!("Your mouse at {speed:.1} counts/ms"),
-            Probe::Reading => format!("At {speed:.1} counts/ms"),
-        });
+        self.value.set_markup(&values.join("    "));
+        let at = if live { "Your mouse at" } else { "At" };
+        self.detail.set_label(&format!("{at} {speed:.1} counts/ms"));
     }
 
     fn set_manual(&self, viewport: Viewport) {
@@ -504,7 +517,7 @@ impl Graph {
             return manual;
         }
         let max_x = self.speed_range.get();
-        let profile = self.profile.borrow();
+        let profile = self.profile();
         let view = self.view.get();
         let speeds = (0..=SAMPLES / 4).map(|i| max_x * f64::from(i) / f64::from(SAMPLES / 4));
         let highest = profile
@@ -578,10 +591,14 @@ impl Graph {
     fn draw(&self, area: &gtk::DrawingArea, cr: &Context, width: f64, height: f64) {
         let viewport = self.viewport();
         let plot = Plot::new(width, height, viewport);
-        let profile = self.profile.borrow();
+        let profile = self.profile();
         let view = self.view.get();
         let foreground = rgb(&area.parent().map_or_else(|| area.color(), |parent| parent.color()));
         let accent = rgb(&area.color());
+        let separate = profile.curve_axes().len() > 1;
+        // The card is a light tint over the window: near this gray in the
+        // dark style and white in the light one.
+        let surface = if adw::StyleManager::default().is_dark() { (0.21, 0.21, 0.21) } else { (1.0, 1.0, 1.0) };
         self.draw_grid(area, cr, &plot, foreground);
 
         cr.save().ok();
@@ -609,13 +626,13 @@ impl Graph {
                 .map(|(speed, value)| plot.point(speed, value))
                 .collect();
             let Some(&(first_x, _)) = points.first() else { continue };
-            let (r, g, b) = if axis == Axis::X { accent } else { VERTICAL_CURVE_COLOR };
+            let (r, g, b) = curve_color(axis, separate, accent);
             let trace = |cr: &Context| {
                 for (index, &(x, y)) in points.iter().enumerate() {
                     if index == 0 { cr.move_to(x, y) } else { cr.line_to(x, y) }
                 }
             };
-            if axis == Axis::X {
+            {
                 // A soft fill under the curve, fading toward the bottom.
                 trace(cr);
                 let bottom = plot.top + plot.height;
@@ -623,7 +640,7 @@ impl Graph {
                 cr.line_to(first_x, bottom);
                 cr.close_path();
                 let fill = gtk::cairo::LinearGradient::new(0.0, plot.top, 0.0, bottom);
-                fill.add_color_stop_rgba(0.0, r, g, b, 0.16);
+                fill.add_color_stop_rgba(0.0, r, g, b, if separate { 0.12 } else { 0.16 });
                 fill.add_color_stop_rgba(1.0, r, g, b, 0.0);
                 let _ = cr.set_source(&fill);
                 let _ = cr.fill();
@@ -635,11 +652,8 @@ impl Graph {
             cr.set_line_cap(gtk::cairo::LineCap::Round);
             let _ = cr.stroke();
         }
-        if let Some((probe, speed)) = self.probe() {
-            let opacity = match probe {
-                Probe::Live => self.dot.borrow().as_ref().map_or(1.0, Self::dot_opacity),
-                Probe::Reading => 1.0,
-            };
+        if let Some((live, speed)) = self.probe() {
+            let opacity = if live { self.dot.borrow().as_ref().map_or(1.0, Self::dot_opacity) } else { 1.0 };
             let points: Vec<(Axis, f64)> = profile
                 .curve_axes()
                 .iter()
@@ -658,13 +672,15 @@ impl Graph {
                 cr.set_dash(&[], 0.0);
             }
             for (axis, value) in points {
-                let (r, g, b) = if axis == Axis::X { accent } else { VERTICAL_CURVE_COLOR };
+                let (r, g, b) = curve_color(axis, separate, accent);
                 let (x, y) = plot.point(speed, value);
-                cr.set_source_rgba(r, g, b, 0.22 * opacity);
-                cr.arc(x, y, 11.0, 0.0, std::f64::consts::TAU);
+                // A ring in the card's color sets the dot off from the line.
+                let (sr, sg, sb) = surface;
+                cr.set_source_rgba(sr, sg, sb, opacity);
+                cr.arc(x, y, 7.5, 0.0, std::f64::consts::TAU);
                 let _ = cr.fill();
                 cr.set_source_rgba(r, g, b, opacity);
-                cr.arc(x, y, 5.5, 0.0, std::f64::consts::TAU);
+                cr.arc(x, y, 5.0, 0.0, std::f64::consts::TAU);
                 let _ = cr.fill();
             }
         }
@@ -716,25 +732,27 @@ impl Graph {
         cr.set_source_rgba(r, g, b, 0.55);
         cr.move_to(plot.left + (plot.width - f64::from(width)) / 2.0, bottom + 22.0);
         pangocairo::functions::show_layout(cr, &caption);
-        if self.profile.borrow().curve_axes().len() > 1 {
+        if self.profile().curve_axes().len() > 1 {
             self.draw_legend(area, cr, plot, (r, g, b));
         }
     }
 
     /// Names the two curves when the vertical one is set separately.
     fn draw_legend(&self, area: &gtk::DrawingArea, cr: &Context, plot: &Plot, (r, g, b): (f64, f64, f64)) {
-        let accent = rgb(&area.color());
-        let mut x = plot.left + 10.0;
+        let entries = [("Horizontal", HORIZONTAL_COLOR), ("Vertical", VERTICAL_COLOR)];
+        let layouts: Vec<_> = entries.iter().map(|(name, _)| Self::label(area, name)).collect();
+        // In the top right corner, where curves rarely are.
+        let total: f64 = layouts.iter().map(|layout| 12.0 + f64::from(layout.pixel_size().0) + 14.0).sum();
+        let mut x = plot.left + plot.width - total + 4.0;
         let y = plot.top + 8.0;
-        for (name, color) in [("Horizontal", accent), ("Vertical", VERTICAL_CURVE_COLOR)] {
-            let layout = Self::label(area, name);
+        for ((_, color), layout) in entries.iter().zip(&layouts) {
             let (width, height) = layout.pixel_size();
             cr.set_source_rgb(color.0, color.1, color.2);
             cr.arc(x + 4.0, y + f64::from(height) / 2.0, 4.0, 0.0, std::f64::consts::TAU);
             let _ = cr.fill();
             cr.set_source_rgba(r, g, b, 0.75);
             cr.move_to(x + 12.0, y);
-            pangocairo::functions::show_layout(cr, &layout);
+            pangocairo::functions::show_layout(cr, layout);
             x += 12.0 + f64::from(width) + 14.0;
         }
     }

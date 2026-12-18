@@ -63,8 +63,10 @@ impl SpeedProcessor {
     pub fn whole_speed(&mut self, velocity: Vec2, time: f64) -> f64 {
         let speed = match self.distance {
             Distance::Max => velocity.x.max(velocity.y),
-            Distance::Lp => velocity.lp_distance(self.lp_norm),
-            Distance::Euclidean | Distance::Separate => velocity.magnitude(),
+            Distance::Lp => {
+                (velocity.x.abs().powf(self.lp_norm) + velocity.y.abs().powf(self.lp_norm)).powf(1.0 / self.lp_norm)
+            }
+            Distance::Euclidean | Distance::Separate => velocity.length(),
         };
         self.x.input(speed, time)
     }

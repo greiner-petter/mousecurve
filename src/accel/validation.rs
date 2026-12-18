@@ -5,8 +5,6 @@ use thiserror::Error;
 pub enum ValidationError {
     #[error("{axis}: {problem}")]
     Curve { axis: Axis, problem: CurveProblem },
-    #[error("profile name can not be empty")]
-    EmptyName,
     #[error("{0} must be a finite number")]
     NotFinite(&'static str),
     #[error("speed cap can not be negative")]
@@ -188,7 +186,6 @@ pub fn validate_profile(profile: &Profile) -> Result<(), Vec<ValidationError>> {
             errors.push(error);
         }
     };
-    check(profile.name.trim().is_empty(), ValidationError::EmptyName);
     check(profile.speed_max < 0.0, ValidationError::NegativeSpeedCap);
     check(profile.speed_max >= 0.0 && profile.speed_max < profile.speed_min, ValidationError::SpeedRangeInverted);
     check(!(0.0..=45.0).contains(&profile.snap_degrees), ValidationError::SnapOutOfRange);

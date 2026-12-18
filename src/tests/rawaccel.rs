@@ -1,5 +1,5 @@
-use mousecurve::accel::{CapMode, Mode};
-use mousecurve::config::rawaccel;
+use crate::accel::{CapMode, Mode};
+use crate::config::rawaccel;
 
 const RAW_ACCEL_SETTINGS: &str = r#"{
   "version": "1.7.1",
@@ -76,8 +76,8 @@ const RAW_ACCEL_SETTINGS: &str = r#"{
 #[test]
 fn imports_raw_accel_settings() {
     let imported = rawaccel::import(RAW_ACCEL_SETTINGS).unwrap();
-    let profile = &imported.profiles[0];
-    assert_eq!(profile.name, "default");
+    let (name, profile) = &imported.profiles[0];
+    assert_eq!(name, "default");
     assert_eq!(profile.accel_x.mode, Mode::Classic);
     assert_eq!(profile.accel_x.acceleration, 0.02);
     assert_eq!(profile.accel_x.cap.y, 2.0);

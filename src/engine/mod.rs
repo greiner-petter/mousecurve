@@ -1,5 +1,5 @@
 //! The background part: takes over every mouse, runs its motion through the
-//! active profile and emits the result from a virtual twin device.
+//! curve and emits the result from a virtual twin device.
 
 mod discovery;
 mod mouse;
@@ -8,13 +8,12 @@ mod server;
 mod twin;
 mod watcher;
 
+use crate::config::{self, Config};
+use crate::ipc::{self, Message, Status};
 use anyhow::Context;
 use discovery::{Change, Monitor};
 use log::{error, info, warn};
 use mouse::{Mouse, Opened};
-use mousecurve::accel::Profile;
-use mousecurve::config::{self, Paths, Settings};
-use mousecurve::ipc::{self, Message, Status};
 use poller::Poller;
 use server::{Request, Server};
 use std::collections::HashMap;
@@ -41,9 +40,10 @@ const REBIND_INTERVAL: Duration = Duration::from_millis(50);
 
 pub fn run() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
-    let paths = Paths::locate()?;
-    config::prepare(&paths)?;
-    info!("following {}", paths.directory.display());
+    let path = config::path()?;
+    let directory = path.parent().context("the config file has no folder")?;
+    std::fs::create_dir_all(directory).with_context(|| format!("creating {}", directory.display()))?;
+    info!("following {}", path.display());
     let socket = ipc::socket_path().context("XDG_RUNTIME_DIR is not set")?;
     let (server, predecessor) = match Server::bind(&socket).context("opening the socket for windows")? {
         Some(server) => (server, None),
@@ -57,15 +57,14 @@ pub fn run() -> anyhow::Result<()> {
     let mut engine = Engine {
         poller: Poller::new()?,
         monitor: Monitor::new().context("watching for mice")?,
-        watcher: Watcher::new(&[&paths.directory, &paths.profiles]).context("watching the settings")?,
+        watcher: Watcher::new(&[directory]).context("watching the settings")?,
         server: Some(server),
         socket,
         _predecessor: predecessor,
         successor: None,
         signals: termination_signals()?,
-        paths,
-        settings: Settings::default(),
-        profile: Profile::default(),
+        path,
+        config: Config::default(),
         problem: String::new(),
         status: Status::default(),
         mice: HashMap::new(),
@@ -107,9 +106,8 @@ struct Engine {
     /// The newer engine this one stepped aside for, while it runs.
     successor: Option<UnixStream>,
     signals: OwnedFd,
-    paths: Paths,
-    settings: Settings,
-    profile: Profile,
+    path: PathBuf,
+    config: Config,
     problem: String,
     status: Status,
     mice: HashMap<u64, Box<Mouse>>,
@@ -279,12 +277,11 @@ impl Engine {
     /// Follows the files. A broken file keeps the previous settings in
     /// place and is reported to open windows.
     fn reload(&mut self) {
-        self.problem = match config::load_active(&self.paths) {
-            Ok((settings, profile)) => {
-                if settings != self.settings || profile != self.profile {
-                    info!("applying profile \"{}\"", profile.name);
-                    self.settings = settings;
-                    self.profile = profile;
+        self.problem = match Config::load(&self.path) {
+            Ok(config) => {
+                if config != self.config {
+                    info!("applying the changed settings");
+                    self.config = config;
                     self.configure_all();
                 }
                 String::new()
@@ -299,7 +296,7 @@ impl Engine {
     }
 
     fn configure(&self, mouse: &mut Mouse) {
-        if let Err(error) = mouse.configure(&self.settings, &self.profile) {
+        if let Err(error) = mouse.configure(&self.config) {
             warn!("could not take over {}: {error}", mouse.node().display());
         }
     }
@@ -333,7 +330,7 @@ impl Engine {
     fn publish(&mut self) {
         let mut mice: Vec<ipc::Mouse> = self.mice.values().map(|mouse| mouse.info()).collect();
         mice.sort_by(|a, b| a.name.cmp(&b.name));
-        let status = Status { profile: self.profile.name.clone(), problem: self.problem.clone(), mice };
+        let status = Status { problem: self.problem.clone(), mice };
         if status != self.status {
             self.status = status;
             if let Some(server) = &mut self.server {

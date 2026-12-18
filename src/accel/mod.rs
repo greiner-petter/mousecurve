@@ -1,21 +1,20 @@
 mod accelerator;
 mod curve;
-mod float;
 mod pipeline;
 mod plot;
 mod profile;
 mod smoothing;
 mod speed;
-mod validation;
-mod vec2;
+pub mod validation;
 
 pub use accelerator::Accelerator;
 pub use curve::Curve;
+/// A 2D vector, saved as `[x, y]`.
+pub use glam::DVec2 as Vec2;
 pub use pipeline::{DeviceTiming, Motion, Pipeline};
 pub use plot::{CurvePoint, sample_curve};
 pub use profile::{AccelArgs, Axis, CapMode, Mode, Profile, SpeedArgs};
-pub use validation::{CurveProblem, ValidationError, validate_profile, validate_timing};
-pub use vec2::Vec2;
+pub use validation::{validate_profile, validate_timing};
 
 pub const NORMALIZED_DPI: f64 = 1000.0;
 pub const MAX_LP_NORM: f64 = 16.0;

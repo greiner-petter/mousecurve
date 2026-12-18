@@ -44,17 +44,13 @@ impl Accelerator {
     pub fn new(profile: &Profile) -> Self {
         Self {
             flags: Flags::new(profile),
-            rotation: Vec2::direction(profile.rotation_degrees),
+            rotation: Vec2::from_angle(profile.rotation_degrees.to_radians()),
             curve_x: Curve::new(&profile.accel_x),
             curve_y: Curve::new(&profile.accel_y),
             output_factor: profile.output_dpi / NORMALIZED_DPI,
             speed: SpeedProcessor::new(&profile.speed),
             profile: profile.clone(),
         }
-    }
-
-    pub fn profile(&self) -> &Profile {
-        &self.profile
     }
 
     pub fn apply(&mut self, mut input: Vec2, dpi_factor: f64, time: f64) -> Vec2 {
@@ -64,7 +60,7 @@ impl Accelerator {
         let mut reference_angle = 0.0;
 
         if flags.rotate {
-            input = input.rotated(self.rotation);
+            input = self.rotation.rotate(input);
         }
 
         if flags.reference_angle && input.y != 0.0 {
@@ -76,17 +72,17 @@ impl Accelerator {
                     let snap = profile.snap_degrees.to_radians();
                     if reference_angle > FRAC_PI_2 - snap {
                         reference_angle = FRAC_PI_2;
-                        input = Vec2::new(0.0, input.magnitude().copysign(input.y));
+                        input = Vec2::new(0.0, input.length().copysign(input.y));
                     } else if reference_angle < snap {
                         reference_angle = 0.0;
-                        input = Vec2::new(input.magnitude().copysign(input.x), 0.0);
+                        input = Vec2::new(input.length().copysign(input.x), 0.0);
                     }
                 }
             }
         }
 
         if flags.clamp_speed {
-            let speed = input.magnitude() * ips_factor;
+            let speed = input.length() * ips_factor;
             let ratio = speed.max(profile.speed_min).min(profile.speed_max) / speed;
             input = Vec2::new(input.x * ratio, input.y * ratio);
         }
@@ -120,7 +116,7 @@ impl Accelerator {
             let scale = self.speed.x.scale(scale, time);
             input = Vec2::new(input.x * scale, input.y * scale);
             if let Some(smoother) = self.speed.x.output.as_mut() {
-                let magnitude = input.magnitude();
+                let magnitude = input.length();
                 if magnitude > 0.0 {
                     let ratio = smoother.smooth(magnitude, time) / magnitude;
                     input = Vec2::new(input.x * ratio, input.y * ratio);

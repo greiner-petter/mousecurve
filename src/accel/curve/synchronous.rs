@@ -1,5 +1,5 @@
 use crate::accel::AccelArgs;
-use crate::accel::float::{exponent_of, times_power_of_two};
+use libm::{ilogb, scalbn};
 
 const SHARPNESS_FOR_LINEAR_CLAMP: f64 = 16.0;
 
@@ -66,10 +66,10 @@ impl ExponentRange {
     fn points(self) -> impl Iterator<Item = f64> {
         (0..self.stop - self.start)
             .flat_map(move |e| {
-                let scale = times_power_of_two(1.0, e + self.start) / f64::from(self.steps);
+                let scale = scalbn(1.0, e + self.start) / f64::from(self.steps);
                 (0..self.steps).map(move |i| f64::from(i + self.steps) * scale)
             })
-            .chain(std::iter::once(times_power_of_two(1.0, self.stop)))
+            .chain(std::iter::once(scalbn(1.0, self.stop)))
     }
 }
 
@@ -118,9 +118,9 @@ impl SynchronousGain {
         if x >= self.speeds[last] {
             return (self.velocities[last] + self.slopes[last] * (x - self.speeds[last])) / x;
         }
-        let e = exponent_of(x);
+        let e = ilogb(x);
         let whole = f64::from(e - range.start);
-        let fraction = times_power_of_two(x, -e) - 1.0;
+        let fraction = scalbn(x, -e) - 1.0;
         let index = ((f64::from(range.steps) * (whole + fraction)) as usize).min(last - 1);
         let (x0, x1) = (self.speeds[index], self.speeds[index + 1]);
         let h = x1 - x0;

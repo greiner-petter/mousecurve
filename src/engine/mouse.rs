@@ -1,10 +1,10 @@
 use super::poller::set_nonblocking;
 use super::twin::{Twin, is_twin};
+use crate::accel::{DeviceTiming, Motion, Pipeline};
+use crate::config::{Config, MouseIdentity};
+use crate::ipc;
 use evdev::raw_stream::RawDevice;
 use evdev::{AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode, SynchronizationCode};
-use mousecurve::accel::{DeviceTiming, Motion, Pipeline, Profile};
-use mousecurve::config::{MouseIdentity, Settings};
-use mousecurve::ipc;
 use std::io;
 use std::os::fd::{AsRawFd, RawFd};
 use std::path::{Path, PathBuf};
@@ -80,15 +80,15 @@ impl Mouse {
         }
     }
 
-    pub fn configure(&mut self, settings: &Settings, profile: &Profile) -> io::Result<()> {
-        let mouse = settings.mouse(&self.identity);
+    pub fn configure(&mut self, config: &Config) -> io::Result<()> {
+        let mouse = config.mouse(&self.identity);
         if mouse.is_some_and(|mouse| !mouse.enabled) {
             self.release();
             return Ok(());
         }
         let default_timing = DeviceTiming::default();
         let timing = mouse.map_or(&default_timing, |mouse| &mouse.timing);
-        self.pipeline = Some(Pipeline::new(profile, timing));
+        self.pipeline = Some(Pipeline::new(&config.curve, timing));
         self.engage()
     }
 

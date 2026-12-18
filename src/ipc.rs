@@ -32,8 +32,6 @@ pub enum Message {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Status {
-    /// The profile the engine is applying.
-    pub profile: String,
     /// Why the engine ignores the files on disk, empty when it does not.
     pub problem: String,
     pub mice: Vec<Mouse>,

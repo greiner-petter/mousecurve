@@ -1,4 +1,4 @@
-use mousecurve::accel::{AccelArgs, Accelerator, DeviceTiming, Mode, Pipeline, Profile, SpeedArgs, Vec2};
+use crate::accel::{AccelArgs, Accelerator, DeviceTiming, Mode, Pipeline, Profile, SpeedArgs, Vec2};
 
 fn assert_close(actual: Vec2, expected: Vec2) {
     assert!(
