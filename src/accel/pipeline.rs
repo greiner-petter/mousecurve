@@ -1,36 +1,41 @@
-use crate::accel::{Accelerator, DEFAULT_TIME_MAX_MS, DEFAULT_TIME_MIN_MS, NORMALIZED_DPI, Profile, Vec2};
-use serde::{Deserialize, Serialize};
+//! Runs a mouse's reports through the accelerator: knows the mouse's DPI and
+//! timing, and keeps the fractions of a count that a report leaves over.
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+use crate::accel::accelerator::Accelerator;
+use crate::accel::{NORMALIZED_DPI, Profile, Vec2};
+use glam::IVec2;
+use serde::{Deserialize, Serialize};
+use smart_default::SmartDefault;
+
+/// What a mouse reports about itself, and how to time its reports.
+#[derive(Clone, Debug, PartialEq, SmartDefault, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DeviceTiming {
+    /// 0 when unknown: counts are then taken as counts at 1000 DPI.
     pub dpi: u32,
+    /// Reports per second, 0 when unknown.
     pub polling_rate: u32,
+    /// Take every report as one polling interval long, rather than measuring.
     pub lock_to_polling_rate: bool,
+    /// The shortest and longest a report may count as, in milliseconds. The
+    /// default shortest is half the interval of an 8000 Hz mouse.
+    #[default(1000.0 / 8000.0 / 2.0)]
     pub time_min_ms: f64,
+    #[default(100.0)]
     pub time_max_ms: f64,
 }
 
-impl Default for DeviceTiming {
-    fn default() -> Self {
-        Self {
-            dpi: 0,
-            polling_rate: 0,
-            lock_to_polling_rate: false,
-            time_min_ms: DEFAULT_TIME_MIN_MS,
-            time_max_ms: DEFAULT_TIME_MAX_MS,
-        }
-    }
-}
-
+/// One processed report.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Motion {
-    pub counts: (i32, i32),
+    /// The counts to send on.
+    pub counts: IVec2,
+    /// In normalized counts per millisecond.
     pub input_speed: f64,
     pub output_speed: f64,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Pipeline {
     accelerator: Accelerator,
     dpi_factor: f64,
@@ -60,28 +65,24 @@ impl Pipeline {
         }
     }
 
+    /// How long a report that came `elapsed_ms` after the last one counts as.
     pub fn report_time(&self, elapsed_ms: f64) -> f64 {
         let (min, max) = self.time_range;
+        // Not `clamp`, which panics when a slow polling rate puts min above max.
         if self.measure_time { elapsed_ms.max(min).min(max) } else { min }
     }
 
-    pub fn process(&mut self, counts: (i32, i32), elapsed_ms: f64) -> Motion {
-        let input = Vec2::new(f64::from(counts.0), f64::from(counts.1));
-        if input == Vec2::ZERO {
-            return Motion { counts, input_speed: 0.0, output_speed: 0.0 };
-        }
+    pub fn process(&mut self, counts: IVec2, elapsed_ms: f64) -> Motion {
+        let input = counts.as_dvec2();
         let time = self.report_time(elapsed_ms);
         let output = self.accelerator.apply(input, self.dpi_factor, time);
         let input_speed = input.length() * self.dpi_factor / time;
         let output_speed = output.length() / time;
         // Fractions of a count carry over to the next report.
         let carried = output + self.carry;
-        let whole = carried.trunc();
-        let carry = carried - whole;
-        let representable = whole.abs().max_element() <= f64::from(i32::MAX);
-        let counts = if carry.abs().max_element() < 1.0 && representable {
-            self.carry = carry;
-            (whole.x as i32, whole.y as i32)
+        let counts = if carried.is_finite() {
+            self.carry = carried.fract();
+            carried.trunc().as_ivec2()
         } else {
             counts
         };

@@ -1,52 +1,35 @@
-use super::Cap;
-use crate::accel::{AccelArgs, CapMode, Vec2};
+use crate::accel::{AccelArgs, CapMode};
 
-fn gain_at(input: f64, power: f64, scale: f64) -> f64 {
-    (power + 1.0) * (input * scale).powf(power)
-}
-
-fn gain_inverse(gain: f64, power: f64, scale: f64) -> f64 {
-    (gain / (power + 1.0)).powf(1.0 / power) / scale
-}
-
-fn scale_through_gain_point(input: f64, gain: f64, power: f64) -> f64 {
-    (gain / (power + 1.0)).powf(1.0 / power) / input
-}
-
-fn scale_through_output_point(input: f64, output: f64, power: f64, constant: f64) -> f64 {
-    (output - constant / input).powf(1.0 / power) / input
-}
-
-pub fn curve(args: &AccelArgs) -> impl Fn(f64) -> f64 + Send + Sync + use<> {
-    let (exponent, cap) = (args.exponent_power, args.cap);
+/// A power of the speed, never below the output offset.
+pub fn shape(args: &AccelArgs) -> impl Fn(f64) -> f64 + Send + Sync + use<> {
+    let (exponent, gain, cap) = (args.exponent_power, args.gain, args.cap);
     let through_point = args.cap_mode == CapMode::InputOutput;
-    let scale = match (through_point, args.gain) {
-        (true, true) => scale_through_gain_point(cap.x, cap.y, exponent),
-        (true, false) => scale_through_output_point(cap.x, cap.y, exponent, 0.0),
+    // The gain of x^e·s^e is (e + 1)·(s·x)^e.
+    let scale = match (through_point, gain) {
+        (true, true) => (cap.y / (exponent + 1.0)).powf(exponent.recip()) / cap.x,
+        (true, false) => cap.y.powf(exponent.recip()) / cap.x,
         (false, _) => args.scale,
     };
-    // Below the offset the sensitivity stays at the output offset.
-    let offset = if through_point && !args.gain {
-        Vec2::ZERO
-    } else {
-        Vec2::new(gain_inverse(args.output_offset, exponent, scale), args.output_offset)
-    };
-    let constant = offset.x * offset.y * exponent / (exponent + 1.0);
-    let base = move |x: f64| if x <= offset.x { offset.y } else { (scale * x).powf(exponent) + constant / x };
-    let cap = match (args.gain, args.cap_mode) {
-        (true, CapMode::InputOutput) => Cap::gain(base, cap),
-        (true, CapMode::Input) if cap.x > 0.0 && cap.x <= offset.x => {
-            Cap::Gain { at: Vec2::new(0.0, offset.y), constant: 0.0 }
+    let floor = if through_point && !gain { 0.0 } else { args.output_offset };
+    // Without gain the sensitivity carries the floor on as the gain does:
+    // past where the gain reaches the floor, the output speed is
+    // (s·x)^e·x + constant.
+    let reach = (floor / (exponent + 1.0)).powf(exponent.recip()) / scale;
+    let constant = reach * floor * exponent / (exponent + 1.0);
+    let value = move |x: f64| {
+        if gain {
+            ((exponent + 1.0) * (scale * x).powf(exponent)).max(floor)
+        } else if x <= reach {
+            floor
+        } else {
+            (scale * x).powf(exponent) + constant / x
         }
-        (true, CapMode::Input) if cap.x > 0.0 => Cap::gain(base, Vec2::new(cap.x, gain_at(cap.x, exponent, scale))),
-        (true, CapMode::Output) if cap.y > 0.0 => {
-            Cap::gain(base, Vec2::new(gain_inverse(cap.y, exponent, scale), cap.y))
-        }
-        (true, _) => Cap::NO_GAIN_CAP,
-        (false, CapMode::InputOutput) => Cap::Sensitivity(cap.y),
-        (false, CapMode::Input) if cap.x > 0.0 => Cap::Sensitivity(base(cap.x)),
-        (false, CapMode::Output) if cap.y > 0.0 => Cap::Sensitivity(cap.y),
-        (false, _) => Cap::Sensitivity(f64::MAX),
     };
-    move |x| cap.apply(x, base)
+    let limit = match args.cap_mode {
+        CapMode::InputOutput => cap.y,
+        CapMode::Input if cap.x > 0.0 => value(cap.x),
+        CapMode::Output if cap.y > 0.0 => cap.y,
+        _ => f64::INFINITY,
+    };
+    move |x| value(x).min(limit)
 }

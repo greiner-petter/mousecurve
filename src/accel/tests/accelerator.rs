@@ -1,4 +1,6 @@
-use crate::accel::{AccelArgs, Accelerator, DeviceTiming, Mode, Pipeline, Profile, SpeedArgs, Vec2};
+use crate::accel::accelerator::Accelerator;
+use crate::accel::{AccelArgs, DeviceTiming, Mode, Pipeline, Profile, SpeedArgs, Vec2};
+use glam::IVec2;
 
 fn assert_close(actual: Vec2, expected: Vec2) {
     assert!(
@@ -10,7 +12,7 @@ fn assert_close(actual: Vec2, expected: Vec2) {
 #[test]
 fn default_profile_passes_motion_through() {
     let mut pipeline = Pipeline::new(&Profile::default(), &DeviceTiming::default());
-    for counts in [(1, 0), (-7, 3), (120, -45)] {
+    for counts in [IVec2::new(1, 0), IVec2::new(-7, 3), IVec2::new(120, -45)] {
         assert_eq!(pipeline.process(counts, 1.0).counts, counts);
     }
 }
@@ -96,7 +98,7 @@ fn input_dpi_normalizes_speed() {
 fn fractional_output_carries_over() {
     let profile = Profile { output_dpi: 500.0, ..Profile::default() };
     let mut pipeline = Pipeline::new(&profile, &DeviceTiming::default());
-    let outputs: Vec<_> = (0..4).map(|_| pipeline.process((1, 0), 1.0).counts.0).collect();
+    let outputs: Vec<_> = (0..4).map(|_| pipeline.process(IVec2::new(1, 0), 1.0).counts.x).collect();
     assert_eq!(outputs, vec![0, 1, 0, 1]);
 }
 
@@ -127,8 +129,8 @@ fn motion_reports_curve_speeds() {
     };
     let profile = Profile { accel_x: classic, ..Profile::default() };
     let mut pipeline = Pipeline::new(&profile, &DeviceTiming::default());
-    let motion = pipeline.process((10, 0), 2.0);
+    let motion = pipeline.process(IVec2::new(10, 0), 2.0);
     assert!((motion.input_speed - 5.0).abs() < 1e-9);
     assert!((motion.output_speed - 7.5).abs() < 1e-9);
-    assert_eq!(motion.counts, (15, 0));
+    assert_eq!(motion.counts, IVec2::new(15, 0));
 }

@@ -1,6 +1,6 @@
 //! Settings the math can not work with, as messages for the person.
 
-use crate::accel::{AccelArgs, CapMode, DeviceTiming, LOOKUP_CAPACITY, Mode, Profile};
+use crate::accel::{AccelArgs, CapMode, DeviceTiming, Mode, Profile};
 
 /// Collects the message of every check that fails.
 fn failed<'a>(checks: impl IntoIterator<Item = (bool, &'a str)>) -> Vec<&'a str> {
@@ -13,7 +13,6 @@ fn curve_problems(a: &AccelArgs) -> Vec<&'static str> {
         a.mode == Mode::Jump || (matches!(a.mode, Mode::Classic | Mode::Power) && a.cap_mode == CapMode::InputOutput);
     failed([
         (a.mode == Mode::Lookup && points.len() < 2, "lookup mode needs at least 2 points"),
-        (points.len() > LOOKUP_CAPACITY, "lookup table holds at most 257 points"),
         (
             points.first().is_some_and(|p| p[0] <= 0.0) || points.windows(2).any(|w| w[1][0] <= w[0][0]),
             "lookup points must have positive, increasing speeds",

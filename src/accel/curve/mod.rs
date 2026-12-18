@@ -1,54 +1,27 @@
 //! The curves, each a function from speed to sensitivity built from the
-//! settings, with Raw Accel's formulas.
+//! settings, with Raw Accel's shapes.
+//!
+//! Each curve gives one formula, which is the sensitivity or, in gain mode,
+//! the gain; [`GainTable`] turns a gain into sensitivity. Caps limit that
+//! formula directly.
 
 mod classic;
+mod gain;
 mod jump;
 mod lookup;
 mod natural;
 mod power;
 mod synchronous;
 
-use crate::accel::{AccelArgs, Mode, Vec2};
-use std::sync::Arc;
+use crate::accel::{AccelArgs, Mode};
+use gain::GainTable;
 
 /// Sensitivity as a function of speed.
-#[derive(Clone)]
-pub struct Curve(Arc<dyn Fn(f64) -> f64 + Send + Sync>);
+pub struct Curve(Box<dyn Fn(f64) -> f64 + Send + Sync>);
 
 impl std::fmt::Debug for Curve {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         f.write_str("Curve")
-    }
-}
-
-/// Where a curve stops rising.
-#[derive(Clone, Copy, Debug)]
-enum Cap {
-    /// The sensitivity goes no higher.
-    Sensitivity(f64),
-    /// Gain mode: past `at.x` the gain stays `at.y`, carrying on from the
-    /// output speed the curve had there.
-    Gain { at: Vec2, constant: f64 },
-}
-
-impl Cap {
-    const NO_GAIN_CAP: Cap = Cap::Gain { at: Vec2::splat(f64::MAX), constant: 0.0 };
-
-    fn gain(base: impl Fn(f64) -> f64, at: Vec2) -> Self {
-        Cap::Gain { at, constant: (base(at.x) - at.y) * at.x }
-    }
-
-    fn apply(self, x: f64, base: impl Fn(f64) -> f64) -> f64 {
-        match self {
-            Cap::Sensitivity(cap) => base(x).min(cap),
-            Cap::Gain { at, constant } => {
-                if x < at.x {
-                    base(x)
-                } else {
-                    at.y + constant / x
-                }
-            }
-        }
     }
 }
 
@@ -67,17 +40,33 @@ fn motivity_as_synchronous(args: &AccelArgs) -> AccelArgs {
 
 impl Curve {
     pub fn new(args: &AccelArgs) -> Self {
-        Curve(match args.mode {
-            Mode::NoAccel => Arc::new(|_| 1.0),
-            Mode::Classic => Arc::new(classic::curve(args)),
-            Mode::Jump => Arc::new(jump::curve(args)),
-            Mode::Natural => Arc::new(natural::curve(args)),
-            Mode::Power => Arc::new(power::curve(args)),
-            Mode::Synchronous if args.gain => Arc::new(synchronous::gain(args)),
-            Mode::Synchronous => Arc::new(synchronous::legacy(args)),
-            Mode::Motivity => return Curve::new(&motivity_as_synchronous(args)),
-            Mode::Lookup => Arc::new(lookup::curve(args)),
-        })
+        match args.mode {
+            Mode::NoAccel => Curve::from_sensitivity(|_| 1.0),
+            Mode::Classic => Curve::from_shape(args, classic::shape(args)),
+            Mode::Natural => Curve::from_shape(args, natural::shape(args)),
+            Mode::Power => Curve::from_shape(args, power::shape(args)),
+            Mode::Synchronous => Curve::from_shape(args, synchronous::shape(args)),
+            Mode::Motivity => Curve::new(&motivity_as_synchronous(args)),
+            // A table would round off the corner.
+            Mode::Jump if args.gain && jump::is_step(args) => Curve::from_sensitivity(jump::step_sensitivity(args)),
+            Mode::Jump => Curve::from_shape(args, jump::shape(args)),
+            // In gain mode its points give the output speed, not the gain.
+            Mode::Lookup => Curve::from_sensitivity(lookup::sensitivity(args)),
+        }
+    }
+
+    fn from_sensitivity(sensitivity: impl Fn(f64) -> f64 + Send + Sync + 'static) -> Self {
+        Curve(Box::new(sensitivity))
+    }
+
+    /// From a curve's formula: the sensitivity, or in gain mode the gain.
+    fn from_shape(args: &AccelArgs, shape: impl Fn(f64) -> f64 + Send + Sync + 'static) -> Self {
+        if args.gain {
+            let table = GainTable::new(shape);
+            Curve::from_sensitivity(move |x| table.sensitivity(x))
+        } else {
+            Curve::from_sensitivity(shape)
+        }
     }
 
     pub fn sensitivity(&self, speed: f64) -> f64 {

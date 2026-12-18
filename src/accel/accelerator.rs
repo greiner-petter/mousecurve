@@ -1,136 +1,98 @@
-use crate::accel::speed::{Distance, SpeedProcessor};
+//! Turns one report's motion into accelerated motion.
+
+use crate::accel::smoothing::Smoothing;
 use crate::accel::{Curve, NORMALIZED_DPI, Profile, Vec2};
-use std::f64::consts::FRAC_PI_2;
+use std::f64::consts::{FRAC_2_PI, FRAC_PI_2};
 
-#[derive(Clone, Debug)]
-struct Flags {
-    rotate: bool,
-    snap: bool,
-    reference_angle: bool,
-    clamp_speed: bool,
-    directional_weight: bool,
-    left_multiplier: bool,
-    up_multiplier: bool,
-}
+/// From this p on, the Lp norm is taken as the larger of the two axes.
+const MAX_LP_NORM: f64 = 16.0;
 
-impl Flags {
-    fn new(profile: &Profile) -> Self {
-        let snap = profile.snap_degrees != 0.0;
-        let directional_weight = profile.speed.whole && profile.range_weights.x != profile.range_weights.y;
-        Self {
-            rotate: profile.rotation_degrees != 0.0,
-            snap,
-            reference_angle: snap || directional_weight,
-            clamp_speed: profile.speed_max > 0.0 && profile.speed_min <= profile.speed_max,
-            directional_weight,
-            left_multiplier: profile.lr_ratio != 1.0,
-            up_multiplier: profile.ud_ratio != 1.0,
-        }
+/// The Lp norm of a velocity whose components are not negative.
+fn norm(velocity: Vec2, p: f64) -> f64 {
+    if p <= 0.0 || p >= MAX_LP_NORM {
+        velocity.max_element()
+    } else if p == 2.0 {
+        velocity.length()
+    } else {
+        velocity.powf(p).element_sum().powf(p.recip())
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub struct Accelerator {
     profile: Profile,
-    flags: Flags,
     rotation: Vec2,
-    curve_x: Curve,
-    curve_y: Curve,
-    output_factor: f64,
-    speed: SpeedProcessor,
+    /// The horizontal and vertical curve; with a whole speed only the first.
+    curves: [Curve; 2],
+    smoothing: [Smoothing; 2],
 }
 
 impl Accelerator {
     pub fn new(profile: &Profile) -> Self {
         Self {
-            flags: Flags::new(profile),
             rotation: Vec2::from_angle(profile.rotation_degrees.to_radians()),
-            curve_x: Curve::new(&profile.accel_x),
-            curve_y: Curve::new(&profile.accel_y),
-            output_factor: profile.output_dpi / NORMALIZED_DPI,
-            speed: SpeedProcessor::new(&profile.speed),
+            curves: [Curve::new(&profile.accel_x), Curve::new(&profile.accel_y)],
+            smoothing: [Smoothing::new(&profile.speed), Smoothing::new(&profile.speed)],
             profile: profile.clone(),
         }
     }
 
-    pub fn apply(&mut self, mut input: Vec2, dpi_factor: f64, time: f64) -> Vec2 {
-        let profile = &self.profile;
-        let flags = &self.flags;
-        let ips_factor = dpi_factor / time;
-        let mut reference_angle = 0.0;
+    /// Accelerates `input` counts. `dpi_factor` turns counts into counts at
+    /// [`NORMALIZED_DPI`], and `time` is the milliseconds the motion took.
+    pub fn apply(&mut self, input: Vec2, dpi_factor: f64, time: f64) -> Vec2 {
+        if input == Vec2::ZERO {
+            return input;
+        }
+        let p = &self.profile;
+        // Turns counts into speed: normalized counts per millisecond.
+        let speed_factor = dpi_factor / time;
+        let mut input = self.rotation.rotate(input);
 
-        if flags.rotate {
-            input = self.rotation.rotate(input);
+        // Angle from the horizontal, 0 to π/2.
+        let mut angle = input.y.abs().atan2(input.x.abs());
+        let snap = p.snap_degrees.to_radians();
+        if angle > FRAC_PI_2 - snap {
+            angle = FRAC_PI_2;
+            input = Vec2::new(0.0, input.length().copysign(input.y));
+        } else if angle < snap {
+            angle = 0.0;
+            input = Vec2::new(input.length().copysign(input.x), 0.0);
         }
 
-        if flags.reference_angle && input.y != 0.0 {
-            if input.x == 0.0 {
-                reference_angle = FRAC_PI_2;
-            } else {
-                reference_angle = (input.y / input.x).abs().atan();
-                if flags.snap {
-                    let snap = profile.snap_degrees.to_radians();
-                    if reference_angle > FRAC_PI_2 - snap {
-                        reference_angle = FRAC_PI_2;
-                        input = Vec2::new(0.0, input.length().copysign(input.y));
-                    } else if reference_angle < snap {
-                        reference_angle = 0.0;
-                        input = Vec2::new(input.length().copysign(input.x), 0.0);
-                    }
-                }
-            }
+        if p.speed_max > 0.0 && p.speed_min <= p.speed_max {
+            input = input.clamp_length(p.speed_min / speed_factor, p.speed_max / speed_factor);
         }
 
-        if flags.clamp_speed {
-            let speed = input.length() * ips_factor;
-            let ratio = speed.max(profile.speed_min).min(profile.speed_max) / speed;
-            input *= ratio;
-        }
-
-        let weighted_velocity = (input * ips_factor * profile.domain_weights).abs();
-
-        if self.speed.distance == Distance::Separate {
-            let speeds = self.speed.separate_speeds(weighted_velocity, time);
-            let scale_x = self.curve_x.weighted_sensitivity(speeds.x, profile.range_weights.x);
-            let scale_y = self.curve_y.weighted_sensitivity(speeds.y, profile.range_weights.y);
-            let scale_x = self.speed.x.scale(scale_x, time);
-            let scale_y = self.speed.y.scale(scale_y, time);
-            input *= Vec2::new(scale_x, scale_y);
-            if let Some(smoother) = self.speed.x.output.as_mut() {
-                input.x = smoother.smooth(input.x.abs(), time).copysign(input.x);
-            }
-            if let Some(smoother) = self.speed.y.output.as_mut() {
-                input.y = smoother.smooth(input.y.abs(), time).copysign(input.y);
+        let velocity = (input * speed_factor * p.domain_weights).abs();
+        if p.speed.whole {
+            let smoothing = &mut self.smoothing[0];
+            let speed = smoothing.input(norm(velocity, p.speed.lp_norm), time);
+            // Between the range weights by direction: x when horizontal, y
+            // when vertical.
+            let weight = p.range_weights.x + FRAC_2_PI * angle * (p.range_weights.y - p.range_weights.x);
+            input *= smoothing.scale(self.curves[0].weighted_sensitivity(speed, weight), time);
+            let length = input.length();
+            if length > 0.0 {
+                input *= smoothing.output(length, time) / length;
             }
         } else {
-            let speed = self.speed.whole_speed(weighted_velocity, time);
-            let mut weight = profile.range_weights.x;
-            if flags.directional_weight {
-                weight +=
-                    2.0 / std::f64::consts::PI * reference_angle * (profile.range_weights.y - profile.range_weights.x);
-            }
-            let scale = self.curve_x.weighted_sensitivity(speed, weight);
-            let scale = self.speed.x.scale(scale, time);
-            input *= scale;
-            if let Some(smoother) = self.speed.x.output.as_mut() {
-                let magnitude = input.length();
-                if magnitude > 0.0 {
-                    let ratio = smoother.smooth(magnitude, time) / magnitude;
-                    input *= ratio;
-                }
+            for axis in 0..2 {
+                let smoothing = &mut self.smoothing[axis];
+                let speed = smoothing.input(velocity[axis], time);
+                let scale = smoothing.scale(self.curves[axis].weighted_sensitivity(speed, p.range_weights[axis]), time);
+                let value = input[axis] * scale;
+                input[axis] = smoothing.output(value.abs(), time).copysign(value);
             }
         }
 
-        let dpi_adjustment = self.output_factor * dpi_factor;
-        input *= Vec2::new(dpi_adjustment, dpi_adjustment * profile.yx_ratio);
-
-        if flags.left_multiplier && input.x < 0.0 {
-            input.x *= profile.lr_ratio;
+        let dpi = p.output_dpi / NORMALIZED_DPI * dpi_factor;
+        input *= Vec2::new(dpi, dpi * p.yx_ratio);
+        if input.x < 0.0 {
+            input.x *= p.lr_ratio;
         }
-        if flags.up_multiplier && input.y < 0.0 {
-            input.y *= profile.ud_ratio;
+        if input.y < 0.0 {
+            input.y *= p.ud_ratio;
         }
-
         input
     }
 }

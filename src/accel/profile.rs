@@ -1,5 +1,8 @@
+//! The settings that describe a curve and how motion feeds into it.
+
 use crate::accel::{NORMALIZED_DPI, Vec2};
 use serde::{Deserialize, Serialize};
+use smart_default::SmartDefault;
 use std::fmt;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -17,11 +20,15 @@ pub enum Mode {
     NoAccel,
 }
 
+/// Which of a curve's settings fix where its cap sits.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CapMode {
+    /// The curve passes through the cap point, and its steepness follows.
     InputOutput,
+    /// The curve stops rising at the cap speed.
     Input,
+    /// The curve stops rising at the cap sensitivity.
     #[default]
     Output,
 }
@@ -41,114 +48,90 @@ impl fmt::Display for Axis {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// One curve's settings. Each mode reads only some of them.
+#[derive(Clone, Debug, PartialEq, SmartDefault, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AccelArgs {
     pub mode: Mode,
+    /// The settings shape the gain (how fast the output speed rises) rather
+    /// than the sensitivity.
+    #[default(true)]
     pub gain: bool,
     pub input_offset: f64,
     pub output_offset: f64,
+    #[default(0.005)]
     pub acceleration: f64,
+    #[default(0.1)]
     pub decay_rate: f64,
+    #[default(1.0)]
     pub gamma: f64,
+    #[default(1.5)]
     pub motivity: f64,
+    #[default(2.0)]
     pub exponent_classic: f64,
+    #[default(1.0)]
     pub scale: f64,
+    #[default(0.05)]
     pub exponent_power: f64,
+    #[default(1.5)]
     pub limit: f64,
+    #[default(5.0)]
     pub sync_speed: f64,
+    #[default(1.0)]
     pub growth_rate: f64,
+    #[default(5.0)]
     pub midpoint: f64,
+    #[default(0.5)]
     pub smooth: f64,
+    /// Input speed and output sensitivity (or gain); which count depends on
+    /// `cap_mode`.
+    #[default(Vec2::new(15.0, 1.5))]
     pub cap: Vec2,
     pub cap_mode: CapMode,
+    /// `[speed, sensitivity]` pairs, or `[speed, output speed]` with `gain`.
     pub lookup_points: Vec<[f64; 2]>,
 }
 
-impl Default for AccelArgs {
-    fn default() -> Self {
-        Self {
-            mode: Mode::NoAccel,
-            gain: true,
-            input_offset: 0.0,
-            output_offset: 0.0,
-            acceleration: 0.005,
-            decay_rate: 0.1,
-            gamma: 1.0,
-            motivity: 1.5,
-            exponent_classic: 2.0,
-            scale: 1.0,
-            exponent_power: 0.05,
-            limit: 1.5,
-            sync_speed: 5.0,
-            growth_rate: 1.0,
-            midpoint: 5.0,
-            smooth: 0.5,
-            cap: Vec2::new(15.0, 1.5),
-            cap_mode: CapMode::Output,
-            lookup_points: Vec::new(),
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, SmartDefault, Serialize, Deserialize)]
 #[serde(default)]
 pub struct SpeedArgs {
+    /// One curve for the combined speed, rather than one per axis.
+    #[default(true)]
     pub whole: bool,
+    /// The p of the Lp norm that combines the axes: 2 is the usual length,
+    /// large values approach the larger of the two.
+    #[default(2.0)]
     pub lp_norm: f64,
     pub input_smooth_halflife: f64,
     pub scale_smooth_halflife: f64,
     pub output_smooth_halflife: f64,
 }
 
-impl Default for SpeedArgs {
-    fn default() -> Self {
-        Self {
-            whole: true,
-            lp_norm: 2.0,
-            input_smooth_halflife: 0.0,
-            scale_smooth_halflife: 0.0,
-            output_smooth_halflife: 0.0,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, SmartDefault, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    /// How much each axis counts toward the speed.
+    #[default(Vec2::ONE)]
     pub domain_weights: Vec2,
+    /// How much of the curve's effect each axis gets.
+    #[default(Vec2::ONE)]
     pub range_weights: Vec2,
     pub accel_x: AccelArgs,
     pub accel_y: AccelArgs,
     pub speed: SpeedArgs,
+    #[default(NORMALIZED_DPI)]
     pub output_dpi: f64,
+    #[default(1.0)]
     pub yx_ratio: f64,
+    #[default(1.0)]
     pub lr_ratio: f64,
+    #[default(1.0)]
     pub ud_ratio: f64,
     pub rotation_degrees: f64,
     pub snap_degrees: f64,
     pub speed_min: f64,
+    /// 0 turns the speed limits off.
     pub speed_max: f64,
-}
-
-impl Default for Profile {
-    fn default() -> Self {
-        Self {
-            domain_weights: Vec2::splat(1.0),
-            range_weights: Vec2::splat(1.0),
-            accel_x: AccelArgs::default(),
-            accel_y: AccelArgs::default(),
-            speed: SpeedArgs::default(),
-            output_dpi: NORMALIZED_DPI,
-            yx_ratio: 1.0,
-            lr_ratio: 1.0,
-            ud_ratio: 1.0,
-            rotation_degrees: 0.0,
-            snap_degrees: 0.0,
-            speed_min: 0.0,
-            speed_max: 0.0,
-        }
-    }
 }
 
 impl Profile {
@@ -159,6 +142,7 @@ impl Profile {
         }
     }
 
+    /// The curves in use: one for the combined speed, or one per axis.
     pub fn curve_axes(&self) -> &'static [Axis] {
         if self.speed.whole { &[Axis::X] } else { &[Axis::X, Axis::Y] }
     }

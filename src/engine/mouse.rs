@@ -4,6 +4,7 @@ use crate::config::{Config, MouseIdentity};
 use crate::ipc;
 use evdev::raw_stream::RawDevice;
 use evdev::{AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode, SynchronizationCode};
+use glam::IVec2;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -181,11 +182,11 @@ impl Mouse {
         let frame = std::mem::take(&mut self.frame);
         let motion = match (&mut self.pipeline, (frame.dx, frame.dy)) {
             (_, (0, 0)) | (None, _) => None,
-            (Some(pipeline), counts) => Some(pipeline.process(counts, elapsed_ms)),
+            (Some(pipeline), (dx, dy)) => Some(pipeline.process(IVec2::new(dx, dy), elapsed_ms)),
         };
         let mut events = frame.passthrough;
         if let Some(motion) = motion {
-            let (dx, dy) = motion.counts;
+            let IVec2 { x: dx, y: dy } = motion.counts;
             if dx != 0 {
                 events.push(InputEvent::new(EventType::RELATIVE.0, RelativeAxisCode::REL_X.0, dx));
             }
