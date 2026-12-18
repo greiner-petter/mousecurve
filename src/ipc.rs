@@ -28,6 +28,8 @@ pub struct Mouse {
     pub product: u16,
     pub name: String,
     pub accelerated: bool,
+    #[serde(default)]
+    pub held_elsewhere: bool,
     pub virtual_node: String,
 }
 

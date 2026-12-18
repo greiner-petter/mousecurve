@@ -5,6 +5,7 @@ use crate::ipc;
 use evdev::raw_stream::RawDevice;
 use evdev::{AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode, SynchronizationCode};
 use glam::IVec2;
+use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use std::io;
 use std::os::fd::{AsFd, BorrowedFd};
@@ -16,6 +17,7 @@ pub struct Mouse {
     identity: MouseIdentity,
     device: RawDevice,
     twin: Option<Twin>,
+    held_elsewhere: bool,
     pipeline: Option<Pipeline>,
     frame: Frame,
     last_report: Option<SystemTime>,
@@ -60,6 +62,7 @@ impl Mouse {
             identity,
             device,
             twin: None,
+            held_elsewhere: false,
             pipeline: None,
             frame: Frame::default(),
             last_report: None,
@@ -78,6 +81,7 @@ impl Mouse {
             product: self.identity.product,
             name: self.identity.name.clone(),
             accelerated: self.twin.is_some(),
+            held_elsewhere: self.held_elsewhere,
             virtual_node: self.twin.as_ref().map(|t| t.node().to_owned()).unwrap_or_default(),
         }
     }
@@ -99,7 +103,9 @@ impl Mouse {
             return Ok(());
         }
         let twin = Twin::mirror(&self.device)?;
-        self.device.grab()?;
+        let grabbed = self.device.grab();
+        self.held_elsewhere = grabbed.as_ref().is_err_and(|error| error.raw_os_error() == Some(Errno::EBUSY as i32));
+        grabbed?;
         self.twin = Some(twin);
         self.pressed = AttributeSet::new();
         self.frame = Frame::default();
@@ -110,6 +116,7 @@ impl Mouse {
         if self.twin.take().is_some() {
             let _ = self.device.ungrab();
         }
+        self.held_elsewhere = false;
         self.pipeline = None;
     }
 

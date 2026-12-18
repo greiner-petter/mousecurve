@@ -3,7 +3,9 @@ mod rawaccel;
 mod tests {
     mod config;
     mod rawaccel;
+    mod yeetmouse;
 }
+mod yeetmouse;
 
 use crate::accel::{DeviceTiming, Profile, validate_profile, validate_timing};
 use anyhow::Context;
@@ -47,6 +49,12 @@ impl MouseSettings {
             && self.identity.product == identity.product
             && (self.identity.name.is_empty() || self.identity.name == identity.name)
     }
+}
+
+pub struct Imported {
+    pub name: String,
+    pub curve: Profile,
+    pub mice: Vec<MouseSettings>,
 }
 
 pub fn path() -> anyhow::Result<PathBuf> {
@@ -101,8 +109,9 @@ impl Config {
         &mut self.mice[index]
     }
 
-    pub fn import_rawaccel(&mut self, json: &str) -> anyhow::Result<String> {
-        let imported = rawaccel::import(json)?;
+    pub fn import(&mut self, text: &str) -> anyhow::Result<String> {
+        let imported =
+            if text.trim_start().starts_with('{') { rawaccel::import(text)? } else { yeetmouse::import(text)? };
         self.curve = imported.curve;
         for mouse in imported.mice {
             if self.mouse(&mouse.identity).is_none() {

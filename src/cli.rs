@@ -12,19 +12,19 @@ pub enum Command {
     Engine,
     #[command(about = "Show what the engine is doing")]
     Status,
-    #[command(about = "Take the curve from a Raw Accel settings.json")]
-    ImportRawaccel { file: PathBuf },
+    #[command(about = "Take the curve from a Raw Accel settings.json or a YeetMouse yeetmouse.conf")]
+    Import { file: PathBuf },
 }
 
 pub fn run(command: Command) -> anyhow::Result<()> {
     match command {
         Command::Engine => unreachable!("main runs the engine"),
         Command::Status => status()?,
-        Command::ImportRawaccel { file } => {
+        Command::Import { file } => {
             let path = config::path()?;
             let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
             let mut config = Config::load(&path)?;
-            let name = config.import_rawaccel(&text)?;
+            let name = config.import(&text)?;
             config.save(&path)?;
             println!("now using \"{name}\"");
         }
@@ -44,8 +44,12 @@ fn status() -> anyhow::Result<()> {
         println!("problem: {}", status.problem);
     }
     for mouse in status.mice {
-        let state = if mouse.accelerated { "accelerated" } else { "untouched" };
-        println!("{:04x}:{:04x}  {state:<12} {}", mouse.vendor, mouse.product, mouse.name);
+        let state = match (mouse.accelerated, mouse.held_elsewhere) {
+            (true, _) => "accelerated",
+            (false, true) => "held by another program",
+            (false, false) => "untouched",
+        };
+        println!("{:04x}:{:04x}  {state:<24} {}", mouse.vendor, mouse.product, mouse.name);
     }
     Ok(())
 }

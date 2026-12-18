@@ -1,9 +1,12 @@
 use gtk::gio;
 use gtk::prelude::*;
+use std::path::Path;
 
 const GNOME_MOUSE_SCHEMA: &str = "org.gnome.desktop.peripherals.mouse";
 const GNOME_PROFILE_KEY: &str = "accel-profile";
 const FLAT: &str = "flat";
+const KERNEL_DRIVERS: [(&str, &str); 3] =
+    [("yeetmouse", "YeetMouse"), ("leetmouse", "LeetMouse"), ("maccel", "maccel")];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Desktop {
@@ -43,6 +46,10 @@ impl Desktop {
         }
         Ok(())
     }
+}
+
+pub fn kernel_driver() -> Option<&'static str> {
+    KERNEL_DRIVERS.iter().find(|(module, _)| Path::new("/sys/module").join(module).exists()).map(|&(_, name)| name)
 }
 
 fn gnome_settings() -> Option<gio::Settings> {

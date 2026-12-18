@@ -1,4 +1,4 @@
-use super::desktop::Desktop;
+use super::desktop::{self, Desktop};
 use super::editor::Editor;
 use super::graph::Graph;
 use super::{link, mice, service};
@@ -42,6 +42,7 @@ pub struct Window {
     status: RefCell<Status>,
     desktop: Desktop,
     desktop_accelerates: Cell<bool>,
+    kernel_driver: Cell<Option<&'static str>>,
     graph: Rc<Graph>,
     editor: Rc<Editor>,
     monitor: RefCell<Option<gio::FileMonitor>>,
@@ -80,6 +81,7 @@ impl Window {
                 status: RefCell::new(Status::default()),
                 desktop: Desktop::detect(),
                 desktop_accelerates: Cell::new(false),
+                kernel_driver: Cell::new(None),
                 monitor: RefCell::new(None),
             }
         });
@@ -98,7 +100,7 @@ impl Window {
 
     fn build(self: &Rc<Self>, application: &adw::Application) {
         let curve = gio::Menu::new();
-        curve.append(Some("_Import from Raw Accel…"), Some("win.import"));
+        curve.append(Some("_Import from Raw Accel or YeetMouse…"), Some("win.import"));
         curve.append(Some("_Reset to Defaults"), Some("win.reset-profile"));
         let app = gio::Menu::new();
         app.append(Some("_Mice & Startup"), Some("win.mice"));
@@ -176,7 +178,7 @@ impl Window {
         self.add_action("reset-profile", |window| window.reset_profile());
         self.add_action("mice", |window| window.show_mice());
         self.add_action("import", |window| {
-            glib::spawn_future_local(async move { window.import_rawaccel().await });
+            glib::spawn_future_local(async move { window.import().await });
         });
         self.add_action("about", |window| window.show_about());
         application.set_accels_for_action("window.close", &["<Ctrl>w"]);
@@ -307,6 +309,7 @@ impl Window {
                 *self.status.borrow_mut() = status;
                 if mice_changed {
                     self.desktop_accelerates.set(self.desktop.accelerates());
+                    self.kernel_driver.set(desktop::kernel_driver());
                 }
                 self.update_banner();
             }
@@ -326,6 +329,15 @@ impl Window {
             (String::new(), "", BannerAction::None)
         } else if !status.problem.is_empty() {
             (format!("Changes are not applied: {}", status.problem), "", BannerAction::None)
+        } else if let Some(driver) = self.kernel_driver.get() {
+            (
+                format!("The {driver} kernel driver also accelerates the mouse, which distorts your curve"),
+                "",
+                BannerAction::None,
+            )
+        } else if let Some(mouse) = status.mice.iter().find(|mouse| mouse.held_elsewhere) {
+            let name = if mouse.name.is_empty() { "a mouse" } else { &mouse.name };
+            (format!("Another program holds {name}, so mousecurve can not accelerate it"), "", BannerAction::None)
         } else if self.desktop_accelerates.get() {
             (
                 format!("{} also accelerates the pointer, which distorts your curve", self.desktop.name()),
@@ -374,20 +386,21 @@ impl Window {
         );
     }
 
-    async fn import_rawaccel(self: Rc<Self>) {
+    async fn import(self: Rc<Self>) {
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("settings.json"));
+        filter.set_name(Some("Raw Accel or YeetMouse settings"));
         filter.add_suffix("json");
+        filter.add_suffix("conf");
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
-        let dialog = gtk::FileDialog::builder().title("Import from Raw Accel").modal(true).filters(&filters).build();
+        let dialog = gtk::FileDialog::builder().title("Import Curve").modal(true).filters(&filters).build();
         let Ok(file) = dialog.open_future(Some(&self.window)).await else { return };
         let mut imported = self.config.borrow().clone();
         let name = file
             .load_contents_future()
             .await
             .map_err(anyhow::Error::from)
-            .and_then(|(bytes, _)| imported.import_rawaccel(std::str::from_utf8(&bytes)?));
+            .and_then(|(bytes, _)| imported.import(std::str::from_utf8(&bytes)?));
         let name = match name {
             Ok(name) => name,
             Err(error) => return self.report(&error.context("Could not import")),

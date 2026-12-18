@@ -1,4 +1,4 @@
-use super::{MouseIdentity, MouseSettings};
+use super::{Imported, MouseIdentity, MouseSettings};
 use crate::accel::{AccelArgs, CapMode, DeviceTiming, Mode, Profile, SpeedArgs, Vec2, validate_profile};
 use anyhow::{Context, bail};
 use serde_json::Value;
@@ -134,12 +134,6 @@ fn mouse(raw: &Value) -> Option<MouseSettings> {
     };
     let identity = MouseIdentity { vendor, product, ..MouseIdentity::default() };
     Some(MouseSettings { identity, enabled: !flag(config, "disable", false), timing })
-}
-
-pub struct Imported {
-    pub name: String,
-    pub curve: Profile,
-    pub mice: Vec<MouseSettings>,
 }
 
 pub fn import(json: &str) -> anyhow::Result<Imported> {
