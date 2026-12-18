@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
-members = ["core", "engine", "cli", "gui"]
+members = ["core", "engine", "cli", "gui", "hidbpf"]
+default-members = ["core", "engine", "cli", "gui"]
 
 [workspace.package]
 version = "0.2.0"
