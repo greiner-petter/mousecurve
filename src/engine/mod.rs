@@ -3,10 +3,8 @@
 
 mod discovery;
 mod mouse;
-mod poller;
 mod server;
 mod twin;
-mod watcher;
 
 use crate::config::{self, Config};
 use crate::ipc::{self, Message, Status};
@@ -14,15 +12,18 @@ use anyhow::Context;
 use discovery::{Change, Monitor};
 use log::{error, info, warn};
 use mouse::{Mouse, Opened};
-use poller::Poller;
+use nix::errno::Errno;
+use nix::sys::epoll::{Epoll, EpollCreateFlags, EpollEvent, EpollFlags, EpollTimeout};
+use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
+use nix::sys::signal::{SigSet, Signal};
+use nix::sys::signalfd::{SfdFlags, SignalFd};
 use server::{Request, Server};
 use std::collections::HashMap;
 use std::io::{self, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
-use watcher::Watcher;
 
 const SPEED_INTERVAL: Duration = Duration::from_micros(16_667);
 
@@ -55,9 +56,9 @@ pub fn run() -> anyhow::Result<()> {
         }
     };
     let mut engine = Engine {
-        poller: Poller::new()?,
+        epoll: Epoll::new(EpollCreateFlags::EPOLL_CLOEXEC)?,
         monitor: Monitor::new().context("watching for mice")?,
-        watcher: Watcher::new(&[directory]).context("watching the settings")?,
+        watcher: watch_directory(directory).context("watching the settings")?,
         server: Some(server),
         socket,
         _predecessor: predecessor,
@@ -76,27 +77,31 @@ pub fn run() -> anyhow::Result<()> {
 
 /// SIGTERM and SIGINT as a readable file, so stopping the service lets go of
 /// the mice through the normal drop path.
-fn termination_signals() -> io::Result<OwnedFd> {
-    unsafe {
-        let mut set: libc::sigset_t = std::mem::zeroed();
-        libc::sigemptyset(&mut set);
-        libc::sigaddset(&mut set, libc::SIGTERM);
-        libc::sigaddset(&mut set, libc::SIGINT);
-        if libc::pthread_sigmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) != 0 {
-            return Err(io::Error::last_os_error());
-        }
-        let fd = libc::signalfd(-1, &set, libc::SFD_CLOEXEC);
-        if fd < 0 {
-            return Err(io::Error::last_os_error());
-        }
-        Ok(OwnedFd::from_raw_fd(fd))
-    }
+fn termination_signals() -> io::Result<SignalFd> {
+    let mut set = SigSet::empty();
+    set.add(Signal::SIGTERM);
+    set.add(Signal::SIGINT);
+    set.thread_block()?;
+    Ok(SignalFd::with_flags(&set, SfdFlags::SFD_CLOEXEC)?)
+}
+
+/// Becomes readable when a file in `directory` changes. Watching the
+/// directory rather than the file sees the atomic renames that replace it.
+fn watch_directory(directory: &Path) -> io::Result<Inotify> {
+    let watcher = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
+    let events = AddWatchFlags::IN_CLOSE_WRITE
+        | AddWatchFlags::IN_MOVED_TO
+        | AddWatchFlags::IN_MOVED_FROM
+        | AddWatchFlags::IN_DELETE
+        | AddWatchFlags::IN_CREATE;
+    watcher.add_watch(directory, events)?;
+    Ok(watcher)
 }
 
 struct Engine {
-    poller: Poller,
+    epoll: Epoll,
     monitor: Monitor,
-    watcher: Watcher,
+    watcher: Inotify,
     /// None while a newer engine has the mice.
     server: Option<Server>,
     socket: PathBuf,
@@ -105,7 +110,7 @@ struct Engine {
     _predecessor: Option<UnixStream>,
     /// The newer engine this one stepped aside for, while it runs.
     successor: Option<UnixStream>,
-    signals: OwnedFd,
+    signals: SignalFd,
     path: PathBuf,
     config: Config,
     problem: String,
@@ -116,23 +121,31 @@ struct Engine {
 }
 
 impl Engine {
+    /// Wakes the loop with `token` when `fd` has something to read.
+    fn watch(&self, fd: impl AsFd, token: u64) -> io::Result<()> {
+        Ok(self.epoll.add(fd, EpollEvent::new(EpollFlags::EPOLLIN, token))?)
+    }
+
     fn run(&mut self) -> io::Result<()> {
-        self.poller.add(self.monitor.as_raw_fd(), MONITOR_TOKEN)?;
-        self.poller.add(self.watcher.as_raw_fd(), WATCHER_TOKEN)?;
+        self.watch(&self.monitor, MONITOR_TOKEN)?;
+        self.watch(&self.watcher, WATCHER_TOKEN)?;
         if let Some(server) = &self.server {
-            self.poller.add(server.as_raw_fd(), SERVER_TOKEN)?;
+            self.watch(server, SERVER_TOKEN)?;
         }
-        self.poller.add(self.signals.as_raw_fd(), SIGNAL_TOKEN)?;
+        self.watch(&self.signals, SIGNAL_TOKEN)?;
         self.reload();
         self.add_present_mice()?;
-        let mut ready = Vec::new();
+        let mut events = [EpollEvent::empty(); 32];
         loop {
-            self.poller.wait(&mut ready)?;
-            for &token in &ready {
-                match token {
+            let count = match self.epoll.wait(&mut events, EpollTimeout::NONE) {
+                Err(Errno::EINTR) => continue,
+                result => result?,
+            };
+            for event in &events[..count] {
+                match event.data() {
                     MONITOR_TOKEN => self.handle_changes(),
                     WATCHER_TOKEN => {
-                        self.watcher.drain();
+                        while self.watcher.read_events().is_ok_and(|events| !events.is_empty()) {}
                         self.reload();
                     }
                     SERVER_TOKEN => self.accept(),
@@ -158,13 +171,10 @@ impl Engine {
 
     fn accept(&mut self) {
         let Some(server) = &mut self.server else { return };
-        let next_token = &mut self.next_token;
-        let accepted = server.accept(&Message::Status(self.status.clone()), || {
-            *next_token += 1;
-            *next_token - 1
-        });
-        for (token, fd) in accepted {
-            if let Err(error) = self.poller.add(fd, token) {
+        for token in server.accept(&Message::Status(self.status.clone()), &mut self.next_token) {
+            if let Some(client) = server.client(token)
+                && let Err(error) = self.epoll.add(client, EpollEvent::new(EpollFlags::EPOLLIN, token))
+            {
                 warn!("could not watch a window: {error}");
             }
         }
@@ -189,8 +199,8 @@ impl Engine {
         self.status = Status::default();
         successor.write_all(Message::SteppedAside.to_line().as_bytes())?;
         // It was watched as a window until now.
-        self.poller.remove(successor.as_raw_fd())?;
-        self.poller.add(successor.as_raw_fd(), SUCCESSOR_TOKEN)?;
+        self.epoll.delete(&successor)?;
+        self.watch(&successor, SUCCESSOR_TOKEN)?;
         self.successor = Some(successor);
         Ok(())
     }
@@ -198,7 +208,7 @@ impl Engine {
     /// Takes the mice back once the newer engine stopped.
     fn resume(&mut self) -> io::Result<()> {
         if let Some(successor) = self.successor.take() {
-            self.poller.remove(successor.as_raw_fd())?;
+            self.epoll.delete(&successor)?;
         }
         let mut attempts = 0;
         let server = loop {
@@ -211,7 +221,7 @@ impl Engine {
                 None => return Err(io::Error::other("another engine took the socket")),
             }
         };
-        self.poller.add(server.as_raw_fd(), SERVER_TOKEN)?;
+        self.watch(&server, SERVER_TOKEN)?;
         self.server = Some(server);
         info!("taking the mice back");
         self.add_present_mice()
@@ -265,7 +275,7 @@ impl Engine {
         };
         let token = self.next_token;
         self.next_token += 1;
-        if let Err(error) = self.poller.add(mouse.as_raw_fd(), token) {
+        if let Err(error) = self.watch(&*mouse, token) {
             warn!("could not watch {}: {error}", node.display());
             return;
         }
@@ -320,7 +330,7 @@ impl Engine {
 
     fn remove(&mut self, token: u64) {
         if let Some(mouse) = self.mice.remove(&token)
-            && let Err(error) = self.poller.remove(mouse.as_raw_fd())
+            && let Err(error) = self.epoll.delete(&*mouse)
         {
             error!("could not stop watching {}: {error}", mouse.node().display());
         }

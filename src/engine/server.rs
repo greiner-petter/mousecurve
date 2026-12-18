@@ -2,7 +2,7 @@ use crate::ipc::{self, Message};
 use log::warn;
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -48,19 +48,24 @@ impl Server {
     }
 
     /// Takes in waiting clients and greets each with `greeting`. Returns the
-    /// file of each new client, for the caller to watch under `token`.
-    pub fn accept(&mut self, greeting: &Message, mut next_token: impl FnMut() -> u64) -> Vec<(u64, RawFd)> {
+    /// token of each new client, counted on from `next_token`.
+    pub fn accept(&mut self, greeting: &Message, next_token: &mut u64) -> Vec<u64> {
         let line = greeting.to_line();
         let mut accepted = Vec::new();
         while let Ok((mut stream, _)) = self.listener.accept() {
             if stream.set_nonblocking(true).is_err() || !send(&mut stream, &line) {
                 continue;
             }
-            let token = next_token();
-            accepted.push((token, stream.as_raw_fd()));
+            let token = *next_token;
+            *next_token += 1;
+            accepted.push(token);
             self.clients.insert(token, stream);
         }
         accepted
+    }
+
+    pub fn client(&self, token: u64) -> Option<&UnixStream> {
+        self.clients.get(&token)
     }
 
     pub fn owns(&self, token: u64) -> bool {
@@ -132,9 +137,9 @@ fn send(stream: &mut UnixStream, line: &str) -> bool {
     }
 }
 
-impl AsRawFd for Server {
-    fn as_raw_fd(&self) -> RawFd {
-        self.listener.as_raw_fd()
+impl AsFd for Server {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.listener.as_fd()
     }
 }
 

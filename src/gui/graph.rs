@@ -293,67 +293,50 @@ impl Graph {
             });
             switcher.append(&button);
         }
-        let weak = Rc::downgrade(&graph);
-        graph.reset_zoom.connect_clicked(move |_| {
-            if let Some(graph) = weak.upgrade() {
-                graph.fit();
-            }
-        });
+        graph.reset_zoom.connect_clicked(weak!(&graph, |graph, _| {
+            graph.fit();
+        }));
         graph.connect_navigation();
         graph.update_readout();
 
         // Stacked, the plot's height follows its width so it stays close to
         // square instead of getting squeezed.
-        let weak = Rc::downgrade(&graph);
-        graph.area.connect_resize(move |area, width, _| {
-            let Some(graph) = weak.upgrade() else { return };
+        graph.area.connect_resize(weak!(&graph, |graph, area, width, _| {
             let wanted =
                 if graph.stacked.get() { (f64::from(width) * STACKED_ASPECT) as i32 } else { SIDE_BY_SIDE_HEIGHT };
             if area.content_height() != wanted {
                 let area = area.clone();
                 glib::idle_add_local_once(move || area.set_content_height(wanted));
             }
-        });
-        let weak = Rc::downgrade(&graph);
-        graph.area.set_draw_func(move |area, cr, width, height| {
-            if let Some(graph) = weak.upgrade() {
-                graph.draw(area, cr, f64::from(width), f64::from(height));
-            }
-        });
+        }));
+        graph.area.set_draw_func(weak!(&graph, |graph, area, cr, width, height| {
+            graph.draw(area, cr, f64::from(width), f64::from(height));
+        }));
         graph
     }
 
     /// Scroll to zoom around the pointer, drag to read, right-drag to pan, double-click to fit.
     fn connect_navigation(self: &Rc<Self>) {
         let motion = gtk::EventControllerMotion::new();
-        let weak = Rc::downgrade(self);
-        motion.connect_motion(move |_, x, y| {
-            if let Some(graph) = weak.upgrade() {
-                graph.pointer.set((x, y));
-            }
-        });
+        motion.connect_motion(weak!(self, |graph, _, x, y| {
+            graph.pointer.set((x, y));
+        }));
         self.area.add_controller(motion);
 
         // Dragging reads the curves under the pointer.
         let read = gtk::GestureDrag::new();
-        let weak = Rc::downgrade(self);
-        read.connect_drag_begin(move |_, x, _| {
-            if let Some(graph) = weak.upgrade() {
-                graph.read_at(Some(x));
-            }
-        });
+        read.connect_drag_begin(weak!(self, |graph, _, x, _| {
+            graph.read_at(Some(x));
+        }));
         let weak = Rc::downgrade(self);
         read.connect_drag_update(move |gesture, dx, _| {
             if let (Some(graph), Some((x, _))) = (weak.upgrade(), gesture.start_point()) {
                 graph.read_at(Some(x + dx));
             }
         });
-        let weak = Rc::downgrade(self);
-        read.connect_drag_end(move |_, _, _| {
-            if let Some(graph) = weak.upgrade() {
-                graph.read_at(None);
-            }
-        });
+        read.connect_drag_end(weak!(self, |graph, _, _, _| {
+            graph.read_at(None);
+        }));
         self.area.add_controller(read);
 
         let scroll = gtk::EventControllerScroll::new(
@@ -372,16 +355,11 @@ impl Graph {
 
         // Right-dragging pans.
         let drag = gtk::GestureDrag::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
-        let weak = Rc::downgrade(self);
-        drag.connect_drag_begin(move |_, _, _| {
-            if let Some(graph) = weak.upgrade() {
-                graph.drag_start.set(Some(graph.plot().viewport));
-                graph.area.set_cursor_from_name(Some("grabbing"));
-            }
-        });
-        let weak = Rc::downgrade(self);
-        drag.connect_drag_update(move |_, dx, dy| {
-            let Some(graph) = weak.upgrade() else { return };
+        drag.connect_drag_begin(weak!(self, |graph, _, _, _| {
+            graph.drag_start.set(Some(graph.plot().viewport));
+            graph.area.set_cursor_from_name(Some("grabbing"));
+        }));
+        drag.connect_drag_update(weak!(self, |graph, _, dx, dy| {
             let Some(start) = graph.drag_start.get() else { return };
             if dx.abs() < 2.0 && dy.abs() < 2.0 && graph.manual.get().is_none() {
                 return;
@@ -389,14 +367,11 @@ impl Graph {
             let (ux, uy) =
                 Plot::new(f64::from(graph.area.width()), f64::from(graph.area.height()), start).units_per_pixel();
             graph.set_manual(start.panned(-dx * ux, dy * uy));
-        });
-        let weak = Rc::downgrade(self);
-        drag.connect_drag_end(move |_, _, _| {
-            if let Some(graph) = weak.upgrade() {
-                graph.drag_start.set(None);
-                graph.area.set_cursor_from_name(None);
-            }
-        });
+        }));
+        drag.connect_drag_end(weak!(self, |graph, _, _, _| {
+            graph.drag_start.set(None);
+            graph.area.set_cursor_from_name(None);
+        }));
         self.area.add_controller(drag);
 
         let click = gtk::GestureClick::new();

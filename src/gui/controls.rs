@@ -305,9 +305,7 @@ impl SliderRow {
     }
 
     fn connect(self: &Rc<Self>) {
-        let weak = Rc::downgrade(self);
-        self.scale.connect_value_changed(move |scale| {
-            let Some(slider) = weak.upgrade() else { return };
+        self.scale.connect_value_changed(weak!(self, |slider, scale| {
             if slider.quiet.get() {
                 return;
             }
@@ -315,27 +313,18 @@ impl SliderRow {
             if !slider.spec.same(value, slider.value.get()) {
                 slider.commit(value, false);
             }
-        });
-        let weak = Rc::downgrade(self);
-        self.entry.connect_activate(move |_| {
-            if let Some(slider) = weak.upgrade() {
-                slider.take_typed();
-            }
-        });
+        }));
+        self.entry.connect_activate(weak!(self, |slider, _| {
+            slider.take_typed();
+        }));
         let focus = gtk::EventControllerFocus::new();
-        let weak = Rc::downgrade(self);
-        focus.connect_leave(move |_| {
-            if let Some(slider) = weak.upgrade() {
-                slider.take_typed();
-            }
-        });
+        focus.connect_leave(weak!(self, |slider, _| {
+            slider.take_typed();
+        }));
         self.entry.add_controller(focus);
-        let weak = Rc::downgrade(self);
-        self.reset.connect_clicked(move |_| {
-            if let Some(slider) = weak.upgrade() {
-                slider.commit(slider.default.get(), true);
-            }
-        });
+        self.reset.connect_clicked(weak!(self, |slider, _| {
+            slider.commit(slider.default.get(), true);
+        }));
     }
 
     fn take_typed(&self) {
@@ -430,22 +419,17 @@ impl SwitchRow {
             quiet: Cell::new(false),
             changed: RefCell::new(None),
         });
-        let weak = Rc::downgrade(&row);
-        row.switch.connect_active_notify(move |switch| {
-            let Some(row) = weak.upgrade() else { return };
+        row.switch.connect_active_notify(weak!(&row, |row, switch| {
             row.reset.set_visible(row.resettable.get() && switch.is_active() != row.default);
             if !row.quiet.get()
                 && let Some(changed) = row.changed.borrow().as_ref()
             {
                 changed(switch.is_active());
             }
-        });
-        let weak = Rc::downgrade(&row);
-        row.reset.connect_clicked(move |_| {
-            if let Some(row) = weak.upgrade() {
-                row.switch.set_active(row.default);
-            }
-        });
+        }));
+        row.reset.connect_clicked(weak!(&row, |row, _| {
+            row.switch.set_active(row.default);
+        }));
         row
     }
 
@@ -501,19 +485,13 @@ impl TextRow {
             last: RefCell::new(String::new()),
             applied: RefCell::new(None),
         });
-        let weak = Rc::downgrade(&row);
-        row.entry.connect_activate(move |_| {
-            if let Some(row) = weak.upgrade() {
-                row.apply();
-            }
-        });
+        row.entry.connect_activate(weak!(&row, |row, _| {
+            row.apply();
+        }));
         let focus = gtk::EventControllerFocus::new();
-        let weak = Rc::downgrade(&row);
-        focus.connect_leave(move |_| {
-            if let Some(row) = weak.upgrade() {
-                row.apply();
-            }
-        });
+        focus.connect_leave(weak!(&row, |row, _| {
+            row.apply();
+        }));
         row.entry.add_controller(focus);
         row
     }
@@ -574,22 +552,17 @@ impl ChoiceRow {
             quiet: Cell::new(false),
             changed: RefCell::new(None),
         });
-        let weak = Rc::downgrade(&row);
-        row.dropdown.connect_selected_notify(move |dropdown| {
-            let Some(row) = weak.upgrade() else { return };
+        row.dropdown.connect_selected_notify(weak!(&row, |row, dropdown| {
             row.reset.set_visible(dropdown.selected() != row.default);
             if !row.quiet.get()
                 && let Some(changed) = row.changed.borrow().as_ref()
             {
                 changed(dropdown.selected());
             }
-        });
-        let weak = Rc::downgrade(&row);
-        row.reset.connect_clicked(move |_| {
-            if let Some(row) = weak.upgrade() {
-                row.dropdown.set_selected(row.default);
-            }
-        });
+        }));
+        row.reset.connect_clicked(weak!(&row, |row, _| {
+            row.dropdown.set_selected(row.default);
+        }));
         row
     }
 
@@ -611,18 +584,19 @@ pub fn boxed_list() -> gtk::ListBox {
 }
 
 /// A row that names something with a line under it, and `suffix` at the
-/// end, as tall as the one-line rows.
-pub fn header_row(title: &str, subtitle: &str, suffix: &impl IsA<gtk::Widget>) -> gtk::ListBoxRow {
+/// end, as tall as the one-line rows. Returns the line under the name too.
+pub fn header_row(title: &str, subtitle: &str, suffix: &impl IsA<gtk::Widget>) -> (gtk::ListBoxRow, gtk::Label) {
     let text =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
     text.append(&gtk::Label::builder().label(title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build());
-    text.append(&gtk::Label::builder().label(subtitle).xalign(0.0).css_classes(["subtitle", "dim-label"]).build());
+    let subtitle = gtk::Label::builder().label(subtitle).xalign(0.0).css_classes(["subtitle", "dim-label"]).build();
+    text.append(&subtitle);
     let line = gtk::Box::builder().spacing(6).margin_start(12).margin_end(12).build();
     line.append(&text);
     line.append(suffix);
     let row = plain_row(&line);
     row.add_css_class("nav-row");
-    row
+    (row, subtitle)
 }
 
 /// A heading above a list.
@@ -638,25 +612,11 @@ pub struct NavRow {
 
 impl NavRow {
     pub fn new(title: &str) -> Self {
-        let text = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .hexpand(true)
-            .valign(gtk::Align::Center)
-            .build();
-        text.append(&gtk::Label::builder().label(title).xalign(0.0).build());
-        let subtitle = gtk::Label::builder().xalign(0.0).css_classes(["subtitle", "dim-label"]).build();
-        text.append(&subtitle);
-        let line = gtk::Box::builder().spacing(6).margin_start(12).margin_end(12).build();
-        line.append(&text);
-        line.append(
-            &gtk::Image::builder().icon_name("go-next-symbolic").pixel_size(12).css_classes(["chevron"]).build(),
-        );
-        let row = gtk::ListBoxRow::builder()
-            .activatable(true)
-            .selectable(false)
-            .child(&line)
-            .css_classes(["nav-row"])
-            .build();
+        let chevron =
+            gtk::Image::builder().icon_name("go-next-symbolic").pixel_size(12).css_classes(["chevron"]).build();
+        let (row, subtitle) = header_row(title, "", &chevron);
+        row.set_activatable(true);
+        row.set_focusable(true);
         Self { row, subtitle }
     }
 

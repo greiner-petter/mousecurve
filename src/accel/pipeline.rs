@@ -56,7 +56,7 @@ impl Pipeline {
             dpi_factor: if timing.dpi > 0 { NORMALIZED_DPI / f64::from(timing.dpi) } else { 1.0 },
             time_range,
             measure_time,
-            carry: Vec2::default(),
+            carry: Vec2::ZERO,
         }
     }
 
@@ -74,11 +74,12 @@ impl Pipeline {
         let output = self.accelerator.apply(input, self.dpi_factor, time);
         let input_speed = input.length() * self.dpi_factor / time;
         let output_speed = output.length() / time;
-        let carried = Vec2::new(output.x + self.carry.x, output.y + self.carry.y);
-        let whole = Vec2::new(carried.x.trunc(), carried.y.trunc());
-        let carry = Vec2::new(carried.x - whole.x, carried.y - whole.y);
-        let representable = whole.x.abs() <= f64::from(i32::MAX) && whole.y.abs() <= f64::from(i32::MAX);
-        let counts = if carry.x.abs() < 1.0 && carry.y.abs() < 1.0 && representable {
+        // Fractions of a count carry over to the next report.
+        let carried = output + self.carry;
+        let whole = carried.trunc();
+        let carry = carried - whole;
+        let representable = whole.abs().max_element() <= f64::from(i32::MAX);
+        let counts = if carry.abs().max_element() < 1.0 && representable {
             self.carry = carry;
             (whole.x as i32, whole.y as i32)
         } else {

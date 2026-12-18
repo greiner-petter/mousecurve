@@ -1,5 +1,16 @@
 //! The window. It edits files; the engine follows them.
 
+/// A signal handler that runs `body` with `owner` while it is still alive,
+/// without keeping it alive.
+macro_rules! weak {
+    ($owner:expr, |$this:ident $(, $arg:pat_param)*| $body:block) => {{
+        let weak = std::rc::Rc::downgrade($owner);
+        move |$($arg),*| {
+            if let Some($this) = weak.upgrade() $body
+        }
+    }};
+}
+
 mod controls;
 mod desktop;
 mod editor;
@@ -12,6 +23,9 @@ mod window;
 
 use crate::config::{self, Config};
 use adw::prelude::*;
+use nix::sys::prctl;
+use nix::sys::signal::{self, Signal};
+use nix::unistd::Pid;
 use std::cell::RefCell;
 use std::os::unix::process::CommandExt;
 use std::process::{Child, Command};
@@ -69,19 +83,14 @@ fn start_own_engine() -> Option<Child> {
     command.arg("engine");
     // SAFETY: prctl is async-signal-safe.
     unsafe {
-        command.pre_exec(|| {
-            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) != 0 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
+        command.pre_exec(|| Ok(prctl::set_pdeathsig(Signal::SIGTERM)?));
     }
     command.spawn().inspect_err(|error| eprintln!("could not start the development engine: {error}")).ok()
 }
 
 fn stop_own_engine(mut engine: Child) {
     // SIGTERM rather than kill(), so it lets go of the mice the normal way.
-    unsafe { libc::kill(engine.id() as libc::pid_t, libc::SIGTERM) };
+    let _ = signal::kill(Pid::from_raw(engine.id() as i32), Signal::SIGTERM);
     let _ = engine.wait();
 }
 

@@ -77,8 +77,7 @@ pub fn path() -> anyhow::Result<PathBuf> {
 
 /// The curve's problems, in one line.
 pub fn check_curve(curve: &Profile) -> anyhow::Result<()> {
-    validate_profile(curve)
-        .map_err(|errors| anyhow!(errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; ")))
+    validate_profile(curve).map_err(anyhow::Error::msg)
 }
 
 impl Config {
@@ -86,9 +85,7 @@ impl Config {
         let config: Config = toml::from_str(text)?;
         check_curve(&config.curve).context("the curve")?;
         for mouse in &config.mice {
-            validate_timing(&mouse.timing).map_err(|errors| {
-                anyhow!("{}: {}", mouse.name, errors.iter().map(ToString::to_string).collect::<Vec<_>>().join("; "))
-            })?;
+            validate_timing(&mouse.timing).map_err(|problem| anyhow!("{}: {problem}", mouse.name))?;
         }
         Ok(config)
     }

@@ -162,7 +162,7 @@ fn mouse(entry: Entry, settings: &Rc<RefCell<Config>>, save: &Save, card: &gtk::
     let suffix = gtk::Box::builder().spacing(12).build();
     suffix.append(&switch);
     suffix.append(&gtk::Image::builder().icon_name("go-next-symbolic").pixel_size(12).css_classes(["chevron"]).build());
-    let row = controls::header_row(&name, &subtitle, &suffix);
+    let (row, _) = controls::header_row(&name, &subtitle, &suffix);
     row.set_activatable(true);
     card.append(&row);
 

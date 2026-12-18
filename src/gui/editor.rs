@@ -691,12 +691,9 @@ impl Editor {
 
     /// A callback that runs `action` on the editor while it exists.
     fn on<T>(self: &Rc<Self>, action: impl Fn(&Self, T) + 'static) -> impl Fn(T) + 'static {
-        let weak = Rc::downgrade(self);
-        move |value| {
-            if let Some(editor) = weak.upgrade() {
-                action(&editor, value);
-            }
-        }
+        weak!(self, |editor, value| {
+            action(&editor, value);
+        })
     }
 
     fn connect(self: &Rc<Self>) {

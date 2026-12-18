@@ -90,12 +90,9 @@ impl Window {
         window.build(application);
         window.show_curve();
         window.watch_files();
-        let weak = Rc::downgrade(&window);
-        link::follow(move |message| {
-            if let Some(window) = weak.upgrade() {
-                window.engine_message(message);
-            }
-        });
+        link::follow(weak!(&window, |window, message| {
+            window.engine_message(message);
+        }));
         window
     }
 
@@ -174,12 +171,9 @@ impl Window {
         });
         self.window.add_breakpoint(narrow);
 
-        let weak = Rc::downgrade(self);
-        self.banner.connect_button_clicked(move |_| {
-            if let Some(window) = weak.upgrade() {
-                window.banner_clicked();
-            }
-        });
+        self.banner.connect_button_clicked(weak!(self, |window, _| {
+            window.banner_clicked();
+        }));
         let weak = Rc::downgrade(self);
         self.window.connect_close_request(move |_| {
             if let Some(window) = weak.upgrade() {
@@ -199,12 +193,9 @@ impl Window {
 
     fn add_action(self: &Rc<Self>, name: &str, activate: fn(Rc<Self>)) {
         let action = gio::SimpleAction::new(name, None);
-        let weak = Rc::downgrade(self);
-        action.connect_activate(move |_, _| {
-            if let Some(window) = weak.upgrade() {
-                activate(window);
-            }
-        });
+        action.connect_activate(weak!(self, |window, _, _| {
+            activate(window);
+        }));
         self.window.add_action(&action);
     }
 
@@ -228,13 +219,13 @@ impl Window {
         if let Some(source) = self.pending_save.borrow_mut().take() {
             source.remove();
         }
-        let weak = Rc::downgrade(self);
-        let source = glib::timeout_add_local_once(SAVE_DELAY, move || {
-            if let Some(window) = weak.upgrade() {
+        let source = glib::timeout_add_local_once(
+            SAVE_DELAY,
+            weak!(self, |window| {
                 window.pending_save.borrow_mut().take();
                 window.write();
-            }
-        });
+            }),
+        );
         *self.pending_save.borrow_mut() = Some(source);
     }
 
@@ -282,12 +273,9 @@ impl Window {
         let before = self.config.borrow().curve.clone();
         self.replace_curve(curve);
         let toast = adw::Toast::builder().title(message).button_label("_Undo").build();
-        let weak = Rc::downgrade(self);
-        toast.connect_button_clicked(move |_| {
-            if let Some(window) = weak.upgrade() {
-                window.replace_curve(before.clone());
-            }
-        });
+        toast.connect_button_clicked(weak!(self, |window, _| {
+            window.replace_curve(before.clone());
+        }));
         self.toasts.add_toast(toast);
     }
 
@@ -307,12 +295,9 @@ impl Window {
             .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
         {
             Ok(monitor) => {
-                let weak = Rc::downgrade(self);
-                monitor.connect_changed(move |_, _, _, _| {
-                    if let Some(window) = weak.upgrade() {
-                        window.file_changed();
-                    }
-                });
+                monitor.connect_changed(weak!(self, |window, _, _, _, _| {
+                    window.file_changed();
+                }));
                 self.monitor.replace(Some(monitor));
             }
             Err(error) => self.toast(&format!("Changes made elsewhere will not show up: {error}")),

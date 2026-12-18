@@ -1,5 +1,4 @@
-use crate::accel::validation::{CurveProblem, ValidationError};
-use crate::accel::{AccelArgs, Axis, DeviceTiming, Mode, Profile, SpeedArgs, validate_profile, validate_timing};
+use crate::accel::{AccelArgs, DeviceTiming, Mode, Profile, SpeedArgs, validate_profile, validate_timing};
 
 #[test]
 fn default_profile_is_valid() {
@@ -12,10 +11,7 @@ fn classic_exponent_must_exceed_one() {
         accel_x: AccelArgs { mode: Mode::Classic, exponent_classic: 1.0, ..AccelArgs::default() },
         ..Profile::default()
     };
-    assert_eq!(
-        validate_profile(&profile),
-        Err(vec![ValidationError::Curve { axis: Axis::X, problem: CurveProblem::ExponentClassic }])
-    );
+    assert_eq!(validate_profile(&profile), Err("horizontal curve: classic exponent must be greater than 1".into()));
 }
 
 #[test]
@@ -26,7 +22,7 @@ fn lookup_points_must_increase() {
     };
     assert_eq!(
         validate_profile(&profile),
-        Err(vec![ValidationError::Curve { axis: Axis::X, problem: CurveProblem::LookupNotIncreasing }])
+        Err("horizontal curve: lookup points must have positive, increasing speeds".into())
     );
 }
 
@@ -37,20 +33,17 @@ fn vertical_curve_is_checked_only_in_component_mode() {
     assert_eq!(validate_profile(&whole), Ok(()));
     let component =
         Profile { accel_y: broken, speed: SpeedArgs { whole: false, ..SpeedArgs::default() }, ..Profile::default() };
-    assert_eq!(
-        validate_profile(&component),
-        Err(vec![ValidationError::Curve { axis: Axis::Y, problem: CurveProblem::Smooth }])
-    );
+    assert_eq!(validate_profile(&component), Err("vertical curve: smooth must be between 0 and 1".into()));
 }
 
 #[test]
 fn non_finite_numbers_are_rejected() {
     let profile = Profile { output_dpi: f64::NAN, ..Profile::default() };
-    assert_eq!(validate_profile(&profile), Err(vec![ValidationError::NotFinite("output DPI")]));
+    assert_eq!(validate_profile(&profile), Err("output DPI must be a finite number".into()));
 }
 
 #[test]
 fn timing_range_must_be_ordered() {
     let timing = DeviceTiming { time_min_ms: 5.0, time_max_ms: 1.0, ..DeviceTiming::default() };
-    assert_eq!(validate_timing(&timing), Err(vec![ValidationError::TimeRangeInverted]));
+    assert_eq!(validate_timing(&timing), Err("maximum time is less than minimum time".into()));
 }

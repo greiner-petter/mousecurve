@@ -5,7 +5,7 @@ mod plot;
 mod profile;
 mod smoothing;
 mod speed;
-pub mod validation;
+mod validation;
 
 pub use accelerator::Accelerator;
 pub use curve::Curve;

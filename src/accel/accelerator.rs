@@ -84,13 +84,10 @@ impl Accelerator {
         if flags.clamp_speed {
             let speed = input.length() * ips_factor;
             let ratio = speed.max(profile.speed_min).min(profile.speed_max) / speed;
-            input = Vec2::new(input.x * ratio, input.y * ratio);
+            input *= ratio;
         }
 
-        let weighted_velocity = Vec2::new(
-            (input.x * ips_factor * profile.domain_weights.x).abs(),
-            (input.y * ips_factor * profile.domain_weights.y).abs(),
-        );
+        let weighted_velocity = (input * ips_factor * profile.domain_weights).abs();
 
         if self.speed.distance == Distance::Separate {
             let speeds = self.speed.separate_speeds(weighted_velocity, time);
@@ -98,7 +95,7 @@ impl Accelerator {
             let scale_y = self.curve_y.weighted_sensitivity(speeds.y, profile.range_weights.y);
             let scale_x = self.speed.x.scale(scale_x, time);
             let scale_y = self.speed.y.scale(scale_y, time);
-            input = Vec2::new(input.x * scale_x, input.y * scale_y);
+            input *= Vec2::new(scale_x, scale_y);
             if let Some(smoother) = self.speed.x.output.as_mut() {
                 input.x = smoother.smooth(input.x.abs(), time).copysign(input.x);
             }
@@ -114,19 +111,18 @@ impl Accelerator {
             }
             let scale = self.curve_x.weighted_sensitivity(speed, weight);
             let scale = self.speed.x.scale(scale, time);
-            input = Vec2::new(input.x * scale, input.y * scale);
+            input *= scale;
             if let Some(smoother) = self.speed.x.output.as_mut() {
                 let magnitude = input.length();
                 if magnitude > 0.0 {
                     let ratio = smoother.smooth(magnitude, time) / magnitude;
-                    input = Vec2::new(input.x * ratio, input.y * ratio);
+                    input *= ratio;
                 }
             }
         }
 
         let dpi_adjustment = self.output_factor * dpi_factor;
-        input.x *= dpi_adjustment;
-        input.y *= dpi_adjustment * profile.yx_ratio;
+        input *= Vec2::new(dpi_adjustment, dpi_adjustment * profile.yx_ratio);
 
         if flags.left_multiplier && input.x < 0.0 {
             input.x *= profile.lr_ratio;

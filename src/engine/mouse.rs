@@ -1,12 +1,12 @@
-use super::poller::set_nonblocking;
 use super::twin::{Twin, is_twin};
 use crate::accel::{DeviceTiming, Motion, Pipeline};
 use crate::config::{Config, MouseIdentity};
 use crate::ipc;
 use evdev::raw_stream::RawDevice;
 use evdev::{AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode, SynchronizationCode};
+use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use std::io;
-use std::os::fd::{AsRawFd, RawFd};
+use std::os::fd::{AsFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
@@ -46,7 +46,8 @@ impl Mouse {
         if is_twin(&device, node) || !moves_relatively(&device) {
             return Ok(Opened::Ignored);
         }
-        set_nonblocking(device.as_raw_fd())?;
+        let flags = OFlag::from_bits_truncate(fcntl(&device, FcntlArg::F_GETFL)?);
+        fcntl(&device, FcntlArg::F_SETFL(flags | OFlag::O_NONBLOCK))?;
         let id = device.input_id();
         let identity = MouseIdentity {
             vendor: id.vendor(),
@@ -217,9 +218,9 @@ impl Mouse {
     }
 }
 
-impl AsRawFd for Mouse {
-    fn as_raw_fd(&self) -> RawFd {
-        self.device.as_raw_fd()
+impl AsFd for Mouse {
+    fn as_fd(&self) -> BorrowedFd<'_> {
+        self.device.as_fd()
     }
 }
 
