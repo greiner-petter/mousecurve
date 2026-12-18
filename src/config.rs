@@ -51,6 +51,28 @@ impl MouseSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    RawAccel,
+    YeetMouse,
+}
+
+impl Source {
+    pub fn name(self) -> &'static str {
+        match self {
+            Source::RawAccel => "Raw Accel",
+            Source::YeetMouse => "YeetMouse",
+        }
+    }
+
+    pub fn file_name(self) -> &'static str {
+        match self {
+            Source::RawAccel => "settings.json",
+            Source::YeetMouse => "yeetmouse.conf",
+        }
+    }
+}
+
 pub struct Imported {
     pub name: String,
     pub curve: Profile,
@@ -109,9 +131,11 @@ impl Config {
         &mut self.mice[index]
     }
 
-    pub fn import(&mut self, text: &str) -> anyhow::Result<String> {
-        let imported =
-            if text.trim_start().starts_with('{') { rawaccel::import(text)? } else { yeetmouse::import(text)? };
+    pub fn import(&mut self, source: Source, text: &str) -> anyhow::Result<String> {
+        let imported = match source {
+            Source::RawAccel => rawaccel::import(text)?,
+            Source::YeetMouse => yeetmouse::import(text)?,
+        };
         self.curve = imported.curve;
         for mouse in imported.mice {
             if self.mouse(&mouse.identity).is_none() {

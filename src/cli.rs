@@ -1,10 +1,10 @@
-use crate::config::{self, Config};
+use crate::config::{self, Config, Source};
 use crate::ipc::{self, Message};
 use anyhow::Context;
 use clap::Subcommand;
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 #[derive(Subcommand)]
 pub enum Command {
@@ -12,23 +12,29 @@ pub enum Command {
     Engine,
     #[command(about = "Show what the engine is doing")]
     Status,
-    #[command(about = "Take the curve from a Raw Accel settings.json or a YeetMouse yeetmouse.conf")]
-    Import { file: PathBuf },
+    #[command(about = "Take the curve from a Raw Accel settings.json")]
+    ImportRawaccel { file: PathBuf },
+    #[command(about = "Take the curve from a YeetMouse yeetmouse.conf")]
+    ImportYeetmouse { file: PathBuf },
 }
 
 pub fn run(command: Command) -> anyhow::Result<()> {
     match command {
         Command::Engine => unreachable!("main runs the engine"),
         Command::Status => status()?,
-        Command::Import { file } => {
-            let path = config::path()?;
-            let text = std::fs::read_to_string(&file).with_context(|| format!("reading {}", file.display()))?;
-            let mut config = Config::load(&path)?;
-            let name = config.import(&text)?;
-            config.save(&path)?;
-            println!("now using \"{name}\"");
-        }
+        Command::ImportRawaccel { file } => import(Source::RawAccel, &file)?,
+        Command::ImportYeetmouse { file } => import(Source::YeetMouse, &file)?,
     }
+    Ok(())
+}
+
+fn import(source: Source, file: &Path) -> anyhow::Result<()> {
+    let path = config::path()?;
+    let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
+    let mut config = Config::load(&path)?;
+    let name = config.import(source, &text)?;
+    config.save(&path)?;
+    println!("now using \"{name}\"");
     Ok(())
 }
 

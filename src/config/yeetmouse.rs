@@ -169,7 +169,7 @@ fn crossing(f: impl Fn(f64) -> f64, limit: f64, (mut low, mut high): (f64, f64))
 pub fn import(text: &str) -> anyhow::Result<Imported> {
     let settings = Settings::parse(text);
     if !settings.0.keys().any(|key| KNOWN.contains(&key.as_str())) {
-        bail!("this is not a Raw Accel or YeetMouse settings file");
+        bail!("this is not a YeetMouse settings file");
     }
     let number = |key, default| settings.number(key, default);
     let (sensitivity, pre_scale) = (number("sens", 1.0)?, number("prescale", 1.0)?);

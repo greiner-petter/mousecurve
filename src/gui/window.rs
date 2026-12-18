@@ -3,7 +3,7 @@ use super::editor::Editor;
 use super::graph::Graph;
 use super::{link, mice, service};
 use crate::accel::{Profile, validate_profile};
-use crate::config::Config;
+use crate::config::{Config, Source};
 use crate::ipc::{Message, Status};
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -100,7 +100,8 @@ impl Window {
 
     fn build(self: &Rc<Self>, application: &adw::Application) {
         let curve = gio::Menu::new();
-        curve.append(Some("_Import from Raw Accel or YeetMouse…"), Some("win.import"));
+        curve.append(Some("Import from _Raw Accel…"), Some("win.import-rawaccel"));
+        curve.append(Some("Import from _YeetMouse…"), Some("win.import-yeetmouse"));
         curve.append(Some("_Reset to Defaults"), Some("win.reset-profile"));
         let app = gio::Menu::new();
         app.append(Some("_Mice & Startup"), Some("win.mice"));
@@ -177,8 +178,11 @@ impl Window {
 
         self.add_action("reset-profile", |window| window.reset_profile());
         self.add_action("mice", |window| window.show_mice());
-        self.add_action("import", |window| {
-            glib::spawn_future_local(async move { window.import().await });
+        self.add_action("import-rawaccel", |window| {
+            glib::spawn_future_local(async move { window.import(Source::RawAccel).await });
+        });
+        self.add_action("import-yeetmouse", |window| {
+            glib::spawn_future_local(async move { window.import(Source::YeetMouse).await });
         });
         self.add_action("about", |window| window.show_about());
         application.set_accels_for_action("window.close", &["<Ctrl>w"]);
@@ -386,21 +390,27 @@ impl Window {
         );
     }
 
-    async fn import(self: Rc<Self>) {
+    async fn import(self: Rc<Self>, source: Source) {
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some("Raw Accel or YeetMouse settings"));
-        filter.add_suffix("json");
-        filter.add_suffix("conf");
+        filter.set_name(Some(source.file_name()));
+        filter.add_suffix(source.file_name().rsplit('.').next().unwrap_or_default());
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
-        let dialog = gtk::FileDialog::builder().title("Import Curve").modal(true).filters(&filters).build();
+        let dialog = gtk::FileDialog::builder()
+            .title(format!("Import from {}", source.name()))
+            .modal(true)
+            .filters(&filters)
+            .build();
+        if source == Source::YeetMouse {
+            dialog.set_initial_file(Some(&gio::File::for_path("/etc/yeetmouse.conf")));
+        }
         let Ok(file) = dialog.open_future(Some(&self.window)).await else { return };
         let mut imported = self.config.borrow().clone();
         let name = file
             .load_contents_future()
             .await
             .map_err(anyhow::Error::from)
-            .and_then(|(bytes, _)| imported.import(std::str::from_utf8(&bytes)?));
+            .and_then(|(bytes, _)| imported.import(source, std::str::from_utf8(&bytes)?));
         let name = match name {
             Ok(name) => name,
             Err(error) => return self.report(&error.context("Could not import")),
