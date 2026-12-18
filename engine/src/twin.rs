@@ -2,6 +2,7 @@ use evdev::raw_stream::RawDevice;
 use evdev::uinput::VirtualDevice;
 use evdev::{AttributeSet, InputEvent, InputId, PropType};
 use std::io;
+use std::os::fd::AsFd;
 use std::path::Path;
 
 const NAME_PREFIX: &str = "mousecurve: ";
@@ -64,7 +65,10 @@ impl Twin {
         &self.node
     }
 
-    pub fn emit(&mut self, events: &[InputEvent]) -> io::Result<()> {
-        self.device.emit(events)
+    pub fn emit(&self, events: &[InputEvent]) -> io::Result<()> {
+        // SAFETY: InputEvent is a transparent wrapper around the kernel's input_event.
+        let bytes = unsafe { std::slice::from_raw_parts(events.as_ptr().cast::<u8>(), size_of_val(events)) };
+        let written = nix::unistd::write(self.device.as_fd(), bytes)?;
+        if written == bytes.len() { Ok(()) } else { Err(io::Error::other("the virtual mouse took part of a report")) }
     }
 }

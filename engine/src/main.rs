@@ -6,7 +6,7 @@ mod twin;
 use anyhow::Context;
 use discovery::{Change, Monitor};
 use log::{error, info, warn};
-use mouse::{Mouse, Opened};
+use mouse::Mouse;
 use mousecurve_core::config::{self, Config};
 use mousecurve_core::ipc::{self, Message, Status};
 use nix::errno::Errno;
@@ -103,7 +103,7 @@ struct Engine {
     config: Config,
     problem: String,
     status: Status,
-    mice: HashMap<u64, Box<Mouse>>,
+    mice: HashMap<u64, Mouse>,
     next_token: u64,
     last_speed: Instant,
 }
@@ -141,7 +141,7 @@ impl Engine {
                         return Ok(());
                     }
                     SUCCESSOR_TOKEN => self.resume()?,
-                    token if self.server.as_ref().is_some_and(|server| server.owns(token)) => self.read(token)?,
+                    token if token >= server::FIRST_TOKEN => self.read(token)?,
                     token => self.pump(token),
                 }
             }
@@ -158,7 +158,7 @@ impl Engine {
 
     fn accept(&mut self) {
         let Some(server) = &mut self.server else { return };
-        for token in server.accept(&Message::Status(self.status.clone()), &mut self.next_token) {
+        for token in server.accept(&Message::Status(self.status.clone())) {
             if let Some(client) = server.client(token)
                 && let Err(error) = self.epoll.add(client, EpollEvent::new(EpollFlags::EPOLLIN, token))
             {
@@ -250,8 +250,8 @@ impl Engine {
             return;
         }
         let mut mouse = match Mouse::open(node) {
-            Ok(Opened::Mouse(mouse)) => mouse,
-            Ok(Opened::Ignored) => return,
+            Ok(Some(mouse)) => mouse,
+            Ok(None) => return,
             Err(error) => {
                 warn!("could not open {}: {error}", node.display());
                 return;
@@ -259,7 +259,7 @@ impl Engine {
         };
         let token = self.next_token;
         self.next_token += 1;
-        if let Err(error) = self.watch(&*mouse, token) {
+        if let Err(error) = self.watch(&mouse, token) {
             warn!("could not watch {}: {error}", node.display());
             return;
         }
@@ -312,7 +312,7 @@ impl Engine {
 
     fn remove(&mut self, token: u64) {
         if let Some(mouse) = self.mice.remove(&token)
-            && let Err(error) = self.epoll.delete(&*mouse)
+            && let Err(error) = self.epoll.delete(&mouse)
         {
             error!("could not stop watching {}: {error}", mouse.node().display());
         }

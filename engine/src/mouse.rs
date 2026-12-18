@@ -7,10 +7,13 @@ use mousecurve_core::config::{Config, MouseIdentity};
 use mousecurve_core::ipc;
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
+use nix::libc;
 use std::io;
-use std::os::fd::{AsFd, BorrowedFd};
+use std::os::fd::{AsFd, AsRawFd, BorrowedFd};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
+
+nix::ioctl_write_ptr!(set_clock_id, b'E', 0xa0, libc::c_int);
 
 pub struct Mouse {
     node: PathBuf,
@@ -19,22 +22,12 @@ pub struct Mouse {
     twin: Option<Twin>,
     held_elsewhere: bool,
     pipeline: Option<Pipeline>,
-    frame: Frame,
+    motion: IVec2,
+    incoming: Vec<InputEvent>,
+    outgoing: Vec<InputEvent>,
     last_report: Option<SystemTime>,
     dropped: bool,
     pressed: AttributeSet<KeyCode>,
-}
-
-#[derive(Default)]
-struct Frame {
-    dx: i32,
-    dy: i32,
-    passthrough: Vec<InputEvent>,
-}
-
-pub enum Opened {
-    Mouse(Box<Mouse>),
-    Ignored,
 }
 
 fn moves_relatively(device: &RawDevice) -> bool {
@@ -43,32 +36,40 @@ fn moves_relatively(device: &RawDevice) -> bool {
         .is_some_and(|axes| axes.contains(RelativeAxisCode::REL_X) && axes.contains(RelativeAxisCode::REL_Y))
 }
 
+fn report_end() -> InputEvent {
+    InputEvent::new(EventType::SYNCHRONIZATION.0, SynchronizationCode::SYN_REPORT.0, 0)
+}
+
 impl Mouse {
-    pub fn open(node: &Path) -> io::Result<Opened> {
+    pub fn open(node: &Path) -> io::Result<Option<Self>> {
         let device = RawDevice::open(node)?;
         if is_twin(&device, node) || !moves_relatively(&device) {
-            return Ok(Opened::Ignored);
+            return Ok(None);
         }
         let flags = OFlag::from_bits_truncate(fcntl(&device, FcntlArg::F_GETFL)?);
         fcntl(&device, FcntlArg::F_SETFL(flags | OFlag::O_NONBLOCK))?;
+        // SAFETY: EVIOCSCLOCKID reads one c_int through the pointer, which outlives the call.
+        unsafe { set_clock_id(device.as_raw_fd(), &libc::CLOCK_MONOTONIC) }?;
         let id = device.input_id();
         let identity = MouseIdentity {
             vendor: id.vendor(),
             product: id.product(),
             name: device.name().unwrap_or_default().to_owned(),
         };
-        Ok(Opened::Mouse(Box::new(Self {
+        Ok(Some(Self {
             node: node.to_path_buf(),
             identity,
             device,
             twin: None,
             held_elsewhere: false,
             pipeline: None,
-            frame: Frame::default(),
+            motion: IVec2::ZERO,
+            incoming: Vec::new(),
+            outgoing: Vec::new(),
             last_report: None,
             dropped: false,
             pressed: AttributeSet::new(),
-        })))
+        }))
     }
 
     pub fn node(&self) -> &Path {
@@ -108,8 +109,13 @@ impl Mouse {
         grabbed?;
         self.twin = Some(twin);
         self.pressed = AttributeSet::new();
-        self.frame = Frame::default();
+        self.reset_report();
         Ok(())
+    }
+
+    fn reset_report(&mut self) {
+        self.motion = IVec2::ZERO;
+        self.outgoing.clear();
     }
 
     pub fn release(&mut self) {
@@ -121,21 +127,20 @@ impl Mouse {
     }
 
     pub fn pump(&mut self, mut on_motion: impl FnMut(Motion)) -> io::Result<()> {
-        loop {
-            let events: Vec<InputEvent> = match self.device.fetch_events() {
-                Ok(events) => events.collect(),
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return Ok(()),
-                Err(error) => return Err(error),
-            };
-            if events.is_empty() {
-                return Ok(());
-            }
-            for event in events {
-                if let Some(motion) = self.handle(event)? {
-                    on_motion(motion);
-                }
-            }
+        let mut incoming = std::mem::take(&mut self.incoming);
+        match self.device.fetch_events() {
+            Ok(events) => incoming.extend(events),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+            Err(error) => return Err(error),
         }
+        let result = incoming.drain(..).try_for_each(|event| {
+            if let Some(motion) = self.handle(event)? {
+                on_motion(motion);
+            }
+            Ok(())
+        });
+        self.incoming = incoming;
+        result
     }
 
     fn handle(&mut self, event: InputEvent) -> io::Result<Option<Motion>> {
@@ -145,13 +150,13 @@ impl Mouse {
         match (event.event_type(), event.code()) {
             (EventType::SYNCHRONIZATION, code) if code == SynchronizationCode::SYN_DROPPED.0 => {
                 self.dropped = true;
-                self.frame = Frame::default();
+                self.reset_report();
                 Ok(None)
             }
             (EventType::SYNCHRONIZATION, code) if code == SynchronizationCode::SYN_REPORT.0 => {
                 if self.dropped {
                     self.dropped = false;
-                    self.frame = Frame::default();
+                    self.reset_report();
                     self.resync_buttons()?;
                     return Ok(None);
                 }
@@ -159,11 +164,11 @@ impl Mouse {
             }
             _ if self.dropped => Ok(None),
             (EventType::RELATIVE, code) if code == RelativeAxisCode::REL_X.0 => {
-                self.frame.dx = self.frame.dx.saturating_add(event.value());
+                self.motion.x = self.motion.x.saturating_add(event.value());
                 Ok(None)
             }
             (EventType::RELATIVE, code) if code == RelativeAxisCode::REL_Y.0 => {
-                self.frame.dy = self.frame.dy.saturating_add(event.value());
+                self.motion.y = self.motion.y.saturating_add(event.value());
                 Ok(None)
             }
             (event_type, code) => {
@@ -174,7 +179,7 @@ impl Mouse {
                         self.pressed.insert(KeyCode::new(code));
                     }
                 }
-                self.frame.passthrough.push(event);
+                self.outgoing.push(event);
                 Ok(None)
             }
         }
@@ -186,27 +191,29 @@ impl Mouse {
             .and_then(|last| timestamp.duration_since(last).ok())
             .map_or(f64::MAX, |d| d.as_secs_f64() * 1000.0);
         self.last_report = Some(timestamp);
-        let frame = std::mem::take(&mut self.frame);
-        let motion = match (&mut self.pipeline, (frame.dx, frame.dy)) {
-            (_, (0, 0)) | (None, _) => None,
-            (Some(pipeline), (dx, dy)) => Some(pipeline.process(IVec2::new(dx, dy), elapsed_ms)),
+        let motion = match &mut self.pipeline {
+            Some(pipeline) if self.motion != IVec2::ZERO => Some(pipeline.process(self.motion, elapsed_ms)),
+            _ => None,
         };
-        let mut events = frame.passthrough;
+        self.motion = IVec2::ZERO;
         if let Some(motion) = motion {
-            let IVec2 { x: dx, y: dy } = motion.counts;
-            if dx != 0 {
-                events.push(InputEvent::new(EventType::RELATIVE.0, RelativeAxisCode::REL_X.0, dx));
-            }
-            if dy != 0 {
-                events.push(InputEvent::new(EventType::RELATIVE.0, RelativeAxisCode::REL_Y.0, dy));
+            for (axis, value) in
+                [(RelativeAxisCode::REL_X, motion.counts.x), (RelativeAxisCode::REL_Y, motion.counts.y)]
+            {
+                if value != 0 {
+                    self.outgoing.push(InputEvent::new(EventType::RELATIVE.0, axis.0, value));
+                }
             }
         }
-        if !events.is_empty()
-            && let Some(twin) = self.twin.as_mut()
-        {
-            twin.emit(&events)?;
-        }
-        Ok(motion)
+        let result = match &self.twin {
+            Some(twin) if !self.outgoing.is_empty() => {
+                self.outgoing.push(report_end());
+                twin.emit(&self.outgoing)
+            }
+            _ => Ok(()),
+        };
+        self.outgoing.clear();
+        result.map(|()| motion)
     }
 
     fn resync_buttons(&mut self) -> io::Result<()> {
@@ -219,8 +226,11 @@ impl Mouse {
             events.push(InputEvent::new(EventType::KEY.0, key.code(), 1));
         }
         self.pressed = actual;
-        match self.twin.as_mut() {
-            Some(twin) if !events.is_empty() => twin.emit(&events),
+        match &self.twin {
+            Some(twin) if !events.is_empty() => {
+                events.push(report_end());
+                twin.emit(&events)
+            }
             _ => Ok(()),
         }
     }

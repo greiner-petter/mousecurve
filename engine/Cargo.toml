@@ -17,7 +17,7 @@ anyhow.workspace = true
 glam.workspace = true
 evdev.workspace = true
 udev.workspace = true
-nix = { workspace = true, features = ["event", "inotify", "signal", "fs"] }
+nix = { workspace = true, features = ["event", "inotify", "signal", "fs", "ioctl"] }
 log.workspace = true
 env_logger.workspace = true
 

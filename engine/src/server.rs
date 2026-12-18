@@ -8,11 +8,13 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 const HANDOVER_TIMEOUT: Duration = Duration::from_secs(5);
+pub const FIRST_TOKEN: u64 = 1 << 32;
 
 pub struct Server {
     listener: UnixListener,
     path: PathBuf,
     clients: HashMap<u64, UnixStream>,
+    next_token: u64,
 }
 
 pub enum Request {
@@ -34,22 +36,22 @@ impl Server {
             Err(error) => return Err(error),
         };
         listener.set_nonblocking(true)?;
-        Ok(Some(Self { listener, path: path.to_owned(), clients: HashMap::new() }))
+        Ok(Some(Self { listener, path: path.to_owned(), clients: HashMap::new(), next_token: FIRST_TOKEN }))
     }
 
     pub fn has_clients(&self) -> bool {
         !self.clients.is_empty()
     }
 
-    pub fn accept(&mut self, greeting: &Message, next_token: &mut u64) -> Vec<u64> {
+    pub fn accept(&mut self, greeting: &Message) -> Vec<u64> {
         let line = greeting.to_line();
         let mut accepted = Vec::new();
         while let Ok((mut stream, _)) = self.listener.accept() {
             if stream.set_nonblocking(true).is_err() || !send(&mut stream, &line) {
                 continue;
             }
-            let token = *next_token;
-            *next_token += 1;
+            let token = self.next_token;
+            self.next_token += 1;
             accepted.push(token);
             self.clients.insert(token, stream);
         }
@@ -58,10 +60,6 @@ impl Server {
 
     pub fn client(&self, token: u64) -> Option<&UnixStream> {
         self.clients.get(&token)
-    }
-
-    pub fn owns(&self, token: u64) -> bool {
-        self.clients.contains_key(&token)
     }
 
     pub fn read(&mut self, token: u64) -> Request {
