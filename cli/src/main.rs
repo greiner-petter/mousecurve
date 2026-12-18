@@ -50,6 +50,9 @@ fn status() -> anyhow::Result<()> {
     let Ok(Message::Status(status)) = Message::from_line(&line) else {
         anyhow::bail!("the engine sent something unexpected");
     };
+    if status.missing_access {
+        println!("no access to the mice or /dev/uinput yet: restart, or run `sudo udevadm trigger`");
+    }
     if !status.problem.is_empty() {
         println!("problem: {}", status.problem);
     }

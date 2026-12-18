@@ -19,6 +19,8 @@ pub enum Message {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Status {
     pub problem: String,
+    #[serde(default)]
+    pub missing_access: bool,
     pub mice: Vec<Mouse>,
 }
 

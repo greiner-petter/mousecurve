@@ -14,8 +14,9 @@ use nix::sys::epoll::{Epoll, EpollCreateFlags, EpollEvent, EpollFlags, EpollTime
 use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
 use nix::sys::signal::{SigSet, Signal};
 use nix::sys::signalfd::{SfdFlags, SignalFd};
+use nix::unistd::{AccessFlags, access};
 use server::{Request, Server};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::os::fd::AsFd;
 use std::os::unix::net::UnixStream;
@@ -33,6 +34,7 @@ const FIRST_TOKEN: u64 = 16;
 
 const REBIND_ATTEMPTS: u32 = 40;
 const REBIND_INTERVAL: Duration = Duration::from_millis(50);
+const UINPUT: &str = "/dev/uinput";
 
 fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
@@ -64,6 +66,7 @@ fn main() -> anyhow::Result<()> {
         problem: String::new(),
         status: Status::default(),
         mice: HashMap::new(),
+        denied: HashSet::new(),
         next_token: FIRST_TOKEN,
         last_speed: Instant::now(),
     };
@@ -104,6 +107,7 @@ struct Engine {
     problem: String,
     status: Status,
     mice: HashMap<u64, Mouse>,
+    denied: HashSet<PathBuf>,
     next_token: u64,
     last_speed: Instant,
 }
@@ -219,6 +223,7 @@ impl Engine {
         for change in self.monitor.changes() {
             match change {
                 Change::Added(node) => self.add(&node),
+                Change::Changed(node) => self.retry(&node),
                 Change::Removed(node) => self.remove_node(&node),
             }
         }
@@ -249,7 +254,13 @@ impl Engine {
         if self.mice.values().any(|mouse| mouse.node() == node) {
             return;
         }
-        let mut mouse = match Mouse::open(node) {
+        let opened = Mouse::open(node);
+        if opened.as_ref().is_err_and(|error| error.kind() == io::ErrorKind::PermissionDenied) {
+            self.denied.insert(node.to_path_buf());
+        } else {
+            self.denied.remove(node);
+        }
+        let mut mouse = match opened {
             Ok(Some(mouse)) => mouse,
             Ok(None) => return,
             Err(error) => {
@@ -266,6 +277,17 @@ impl Engine {
         self.configure(&mut mouse);
         info!("added {} ({})", node.display(), mouse.info().name);
         self.mice.insert(token, mouse);
+    }
+
+    fn retry(&mut self, node: &Path) {
+        let Some(mouse) = self.mice.values_mut().find(|mouse| mouse.node() == node) else {
+            return self.add(node);
+        };
+        if !mouse.engaged()
+            && let Err(error) = mouse.configure(&self.config)
+        {
+            warn!("could not take over {}: {error}", node.display());
+        }
     }
 
     fn reload(&mut self) {
@@ -302,6 +324,7 @@ impl Engine {
     }
 
     fn remove_node(&mut self, node: &Path) {
+        self.denied.remove(node);
         let tokens: Vec<u64> =
             self.mice.iter().filter(|(_, mouse)| mouse.node() == node).map(|(token, _)| *token).collect();
         for token in tokens {
@@ -321,7 +344,8 @@ impl Engine {
     fn publish(&mut self) {
         let mut mice: Vec<ipc::Mouse> = self.mice.values().map(|mouse| mouse.info()).collect();
         mice.sort_by(|a, b| a.name.cmp(&b.name));
-        let status = Status { problem: self.problem.clone(), mice };
+        let missing_access = !self.denied.is_empty() || access(UINPUT, AccessFlags::R_OK | AccessFlags::W_OK).is_err();
+        let status = Status { problem: self.problem.clone(), missing_access, mice };
         if status != self.status {
             self.status = status;
             if let Some(server) = &mut self.server {

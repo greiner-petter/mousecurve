@@ -6,6 +6,7 @@ const MOUSE_PROPERTY: &str = "ID_INPUT_MOUSE";
 
 pub enum Change {
     Added(PathBuf),
+    Changed(PathBuf),
     Removed(PathBuf),
 }
 
@@ -39,6 +40,7 @@ impl Monitor {
                 let node = is_mouse_node(&event.device())?;
                 match event.event_type() {
                     udev::EventType::Add => Some(Change::Added(node)),
+                    udev::EventType::Change => Some(Change::Changed(node)),
                     udev::EventType::Remove => Some(Change::Removed(node)),
                     _ => None,
                 }

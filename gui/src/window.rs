@@ -331,6 +331,8 @@ impl Window {
             ("The background service is not running".to_owned(), "_Start", BannerAction::StartService)
         } else if self.engine.get() == Engine::Unknown {
             (String::new(), "", BannerAction::None)
+        } else if status.missing_access {
+            ("Restart your computer to give mousecurve access to your mice".to_owned(), "", BannerAction::None)
         } else if !status.problem.is_empty() {
             (format!("Changes are not applied: {}", status.problem), "", BannerAction::None)
         } else if let Some(driver) = self.kernel_driver.get() {

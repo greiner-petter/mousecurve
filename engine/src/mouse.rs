@@ -72,6 +72,10 @@ impl Mouse {
         }))
     }
 
+    pub fn engaged(&self) -> bool {
+        self.twin.is_some()
+    }
+
     pub fn node(&self) -> &Path {
         &self.node
     }
