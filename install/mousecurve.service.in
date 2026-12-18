@@ -4,7 +4,7 @@ Documentation=https://github.com/greiner-petter/mousecurve
 ConditionUser=!@system
 
 [Service]
-ExecStart=/usr/bin/mousecurved
+ExecStart=@bindir@/mousecurved
 Restart=on-failure
 NoNewPrivileges=yes
 LockPersonality=yes
