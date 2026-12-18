@@ -38,8 +38,11 @@ fn vertical_curve_is_checked_only_in_component_mode() {
 
 #[test]
 fn non_finite_numbers_are_rejected() {
-    let profile = Profile { output_dpi: f64::NAN, ..Profile::default() };
-    assert_eq!(validate_profile(&profile), Err("output DPI must be a finite number".into()));
+    let profile = Profile { sensitivity: f64::NAN, ..Profile::default() };
+    assert_eq!(validate_profile(&profile), Err("sensitivity must be a finite number".into()));
+    let mut profile = Profile::default();
+    profile.accel_x.cap.y = f64::INFINITY;
+    assert_eq!(validate_profile(&profile), Err("accel_x.cap must be a finite number".into()));
 }
 
 #[test]

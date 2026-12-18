@@ -84,7 +84,7 @@ fn imports_raw_accel_settings() {
     assert_eq!(profile.accel_y.mode, Mode::Lookup);
     assert_eq!(profile.accel_y.cap_mode, CapMode::InputOutput);
     assert_eq!(profile.accel_y.lookup_points, vec![[1.0, 1.0], [10.0, 1.5]]);
-    assert_eq!(profile.output_dpi, 1200.0);
+    assert_eq!(profile.sensitivity, 1.2);
     assert_eq!(profile.rotation_degrees, 2.0);
     let mouse = &imported.mice[0];
     assert_eq!((mouse.vendor, mouse.product), (0x046d, 0xc539));

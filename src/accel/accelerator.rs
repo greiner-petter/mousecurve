@@ -1,5 +1,5 @@
 use crate::accel::smoothing::Smoothing;
-use crate::accel::{Curve, NORMALIZED_DPI, Profile, Vec2};
+use crate::accel::{Curve, Profile, Vec2};
 use std::f64::consts::{FRAC_2_PI, FRAC_PI_2};
 
 const MAX_LP_NORM: f64 = 16.0;
@@ -14,7 +14,6 @@ fn norm(velocity: Vec2, p: f64) -> f64 {
     }
 }
 
-#[derive(Debug)]
 pub struct Accelerator {
     profile: Profile,
     rotation: Vec2,
@@ -57,25 +56,26 @@ impl Accelerator {
         let velocity = (input * speed_factor * p.domain_weights).abs();
         if p.speed.whole {
             let smoothing = &mut self.smoothing[0];
-            let speed = smoothing.input(norm(velocity, p.speed.lp_norm), time);
+            let speed = smoothing.input.smooth(norm(velocity, p.speed.lp_norm), time);
             let weight = p.range_weights.x + FRAC_2_PI * angle * (p.range_weights.y - p.range_weights.x);
-            input *= smoothing.scale(self.curves[0].weighted_sensitivity(speed, weight), time);
+            input *= smoothing.scale.smooth(self.curves[0].weighted_sensitivity(speed, weight), time);
             let length = input.length();
             if length > 0.0 {
-                input *= smoothing.output(length, time) / length;
+                input *= smoothing.output.smooth(length, time) / length;
             }
         } else {
             for axis in 0..2 {
                 let smoothing = &mut self.smoothing[axis];
-                let speed = smoothing.input(velocity[axis], time);
-                let scale = smoothing.scale(self.curves[axis].weighted_sensitivity(speed, p.range_weights[axis]), time);
+                let speed = smoothing.input.smooth(velocity[axis], time);
+                let scale =
+                    smoothing.scale.smooth(self.curves[axis].weighted_sensitivity(speed, p.range_weights[axis]), time);
                 let value = input[axis] * scale;
-                input[axis] = smoothing.output(value.abs(), time).copysign(value);
+                input[axis] = smoothing.output.smooth(value.abs(), time).copysign(value);
             }
         }
 
-        let dpi = p.output_dpi / NORMALIZED_DPI * dpi_factor;
-        input *= Vec2::new(dpi, dpi * p.yx_ratio);
+        let scale = p.sensitivity * dpi_factor;
+        input *= Vec2::new(scale, scale * p.yx_ratio);
         if input.x < 0.0 {
             input.x *= p.lr_ratio;
         }

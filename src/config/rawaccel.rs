@@ -95,7 +95,7 @@ fn profile(raw: &Value) -> anyhow::Result<Profile> {
                 d.speed.output_smooth_halflife,
             ),
         },
-        output_dpi: number(raw, "Output DPI", d.output_dpi),
+        sensitivity: number(raw, "Output DPI", d.sensitivity * 1000.0) / 1000.0,
         yx_ratio: number(raw, "Y/X output DPI ratio (vertical sens multiplier)", d.yx_ratio),
         lr_ratio: number(raw, "L/R output DPI ratio (left sens multiplier)", d.lr_ratio),
         ud_ratio: number(raw, "U/D output DPI ratio (up sens multiplier)", d.ud_ratio),

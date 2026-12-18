@@ -1,6 +1,6 @@
 use super::controls::{self, ChoiceRow, NavRow, SliderRow, Spec, SwitchRow, TextRow};
 use super::info::Info;
-use crate::accel::{AccelArgs, CapMode, Mode, NORMALIZED_DPI, Profile};
+use crate::accel::{AccelArgs, CapMode, Mode, Profile};
 use crate::config::Config;
 use adw::prelude::*;
 use std::cell::{Cell, RefCell};
@@ -537,7 +537,7 @@ impl Editor {
             vertical: Cell::new(false),
             sensitivity: SliderRow::new(
                 Spec::new("Sensitivity", "Multiplies every movement.", (0.1, 5.0), (0.01, 20.0)).log(),
-                Profile::default().output_dpi / NORMALIZED_DPI,
+                Profile::default().sensitivity,
             ),
             link: gtk::ToggleButton::builder().child(&link_icon()).css_classes(["link-toggle"]).build(),
             horizontal_tab: axis_button("Horizontal", "horizontal"),
@@ -671,8 +671,7 @@ impl Editor {
     }
 
     fn connect(self: &Rc<Self>) {
-        self.sensitivity
-            .connect_changed(self.on(|editor, value| editor.edit(|p| p.output_dpi = value * NORMALIZED_DPI)));
+        self.sensitivity.connect_changed(self.on(|editor, value| editor.edit(|p| p.sensitivity = value)));
         for field in self.pages.iter().flat_map(Page::fields) {
             let write = field.write;
             field.slider.connect_changed(self.on(move |editor, value| editor.edit(|p| write(p, value))));
@@ -828,7 +827,7 @@ impl Editor {
             self.vertical_tab.set_sensitive(separate);
             self.horizontal_tab.set_active(separate && !self.vertical.get());
             self.vertical_tab.set_active(separate && self.vertical.get());
-            self.sensitivity.set_value(profile.output_dpi / NORMALIZED_DPI);
+            self.sensitivity.set_value(profile.sensitivity);
             let args = self.args(&profile);
             for (mode, tile) in &self.tiles {
                 if *mode == args.mode {

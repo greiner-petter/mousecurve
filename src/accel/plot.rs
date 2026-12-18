@@ -1,4 +1,4 @@
-use crate::accel::{Axis, Curve, NORMALIZED_DPI, Profile};
+use crate::accel::{Axis, Curve, Profile};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CurvePoint {
@@ -16,7 +16,7 @@ pub fn sample_curve(profile: &Profile, axis: Axis, speeds: impl IntoIterator<Ite
         Axis::X => (profile.range_weights.x, 1.0),
         Axis::Y => (profile.range_weights.y, profile.yx_ratio),
     };
-    let output_factor = profile.output_dpi / NORMALIZED_DPI * axis_ratio;
+    let output_factor = profile.sensitivity * axis_ratio;
     let sensitivity = |speed: f64| curve.weighted_sensitivity(speed, range_weight) * output_factor;
     let output_speed = |speed: f64| sensitivity(speed) * speed;
     speeds

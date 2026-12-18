@@ -11,12 +11,6 @@ use gain::GainTable;
 
 pub struct Curve(Box<dyn Fn(f64) -> f64 + Send + Sync>);
 
-impl std::fmt::Debug for Curve {
-    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        f.write_str("Curve")
-    }
-}
-
 /// Raw Accel 1.5's Motivity sigmoid equals Synchronous with these settings.
 fn motivity_as_synchronous(args: &AccelArgs) -> AccelArgs {
     AccelArgs {

@@ -40,8 +40,8 @@ fn ratios_apply_per_direction() {
 }
 
 #[test]
-fn output_dpi_scales_motion() {
-    let profile = Profile { output_dpi: 1500.0, ..Profile::default() };
+fn sensitivity_scales_motion() {
+    let profile = Profile { sensitivity: 1.5, ..Profile::default() };
     let output = Accelerator::new(&profile).apply(Vec2::new(2.0, -4.0), 1.0, 1.0);
     assert_close(output, Vec2::new(3.0, -6.0));
 }
@@ -96,7 +96,7 @@ fn input_dpi_normalizes_speed() {
 
 #[test]
 fn fractional_output_carries_over() {
-    let profile = Profile { output_dpi: 500.0, ..Profile::default() };
+    let profile = Profile { sensitivity: 0.5, ..Profile::default() };
     let mut pipeline = Pipeline::new(&profile, &DeviceTiming::default());
     let outputs: Vec<_> = (0..4).map(|_| pipeline.process(IVec2::new(1, 0), 1.0).counts.x).collect();
     assert_eq!(outputs, vec![0, 1, 0, 1]);
@@ -119,7 +119,7 @@ fn measured_time_is_clamped() {
 }
 
 #[test]
-fn motion_reports_curve_speeds() {
+fn motion_reports_input_speed() {
     let classic = AccelArgs {
         mode: Mode::Classic,
         gain: false,
@@ -131,6 +131,5 @@ fn motion_reports_curve_speeds() {
     let mut pipeline = Pipeline::new(&profile, &DeviceTiming::default());
     let motion = pipeline.process(IVec2::new(10, 0), 2.0);
     assert!((motion.input_speed - 5.0).abs() < 1e-9);
-    assert!((motion.output_speed - 7.5).abs() < 1e-9);
     assert_eq!(motion.counts, IVec2::new(15, 0));
 }

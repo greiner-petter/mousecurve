@@ -1,4 +1,4 @@
-use crate::accel::{NORMALIZED_DPI, Vec2};
+use crate::accel::Vec2;
 use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;
 use std::fmt;
@@ -102,8 +102,8 @@ pub struct Profile {
     pub accel_x: AccelArgs,
     pub accel_y: AccelArgs,
     pub speed: SpeedArgs,
-    #[default(NORMALIZED_DPI)]
-    pub output_dpi: f64,
+    #[default(1.0)]
+    pub sensitivity: f64,
     #[default(1.0)]
     pub yx_ratio: f64,
     #[default(1.0)]

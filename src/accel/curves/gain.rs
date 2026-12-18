@@ -2,7 +2,6 @@ const START: f64 = -16.0;
 const STOP: f64 = 12.0;
 const STEPS: f64 = 16.0;
 
-#[derive(Debug)]
 pub struct GainTable {
     speeds: Vec<f64>,
     outputs: Vec<f64>,
