@@ -1,0 +1,25 @@
+[package]
+name = "mousecurve-engine"
+description = "Applies the curve to every mouse"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "mousecurved"
+path = "src/main.rs"
+
+[dependencies]
+mousecurve-core.workspace = true
+anyhow.workspace = true
+glam.workspace = true
+evdev.workspace = true
+udev.workspace = true
+nix = { workspace = true, features = ["event", "inotify", "signal", "fs"] }
+log.workspace = true
+env_logger.workspace = true
+
+[lints]
+workspace = true

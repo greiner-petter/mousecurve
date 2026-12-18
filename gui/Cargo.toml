@@ -1,0 +1,24 @@
+[package]
+name = "mousecurve-gui"
+description = "Shape how your mouse accelerates"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "mousecurve"
+path = "src/main.rs"
+
+[dependencies]
+mousecurve-core.workspace = true
+anyhow.workspace = true
+gtk.workspace = true
+adw.workspace = true
+pangocairo.workspace = true
+nix = { workspace = true, features = ["process", "signal"] }
+log.workspace = true
+
+[lints]
+workspace = true

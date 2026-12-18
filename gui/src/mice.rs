@@ -1,9 +1,9 @@
 use super::controls::{self, SliderRow, Spec, SwitchRow};
 use super::info::Info;
 use super::service;
-use crate::config::{Config, MouseIdentity, MouseSettings};
-use crate::ipc;
 use adw::prelude::*;
+use mousecurve_core::config::{Config, MouseIdentity, MouseSettings};
+use mousecurve_core::ipc;
 use std::cell::RefCell;
 use std::rc::Rc;
 

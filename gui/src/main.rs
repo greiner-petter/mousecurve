@@ -17,8 +17,8 @@ mod mice;
 mod service;
 mod window;
 
-use crate::config::{self, Config};
 use adw::prelude::*;
+use mousecurve_core::config::{self, Config};
 use nix::sys::prctl;
 use nix::sys::signal::{self, Signal};
 use nix::unistd::Pid;
@@ -68,8 +68,7 @@ fn open_window(application: &adw::Application) -> Option<Rc<Window>> {
 }
 
 fn start_own_engine() -> Option<Child> {
-    let mut command = Command::new(std::env::current_exe().ok()?);
-    command.arg("engine");
+    let mut command = Command::new(std::env::current_exe().ok()?.with_file_name("mousecurved"));
     // SAFETY: prctl is async-signal-safe.
     unsafe {
         command.pre_exec(|| Ok(prctl::set_pdeathsig(Signal::SIGTERM)?));
@@ -83,7 +82,7 @@ fn stop_own_engine(mut engine: Child) {
     let _ = engine.wait();
 }
 
-pub fn run() {
+fn main() {
     let engine = if DEVELOPMENT { start_own_engine() } else { None };
     let application = adw::Application::builder().application_id(APPLICATION_ID).build();
     application.connect_startup(|_| controls::install_css());

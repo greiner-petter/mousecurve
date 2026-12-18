@@ -1,15 +1,20 @@
-use crate::config::{self, Config, Source};
-use crate::ipc::{self, Message};
 use anyhow::Context;
-use clap::Subcommand;
+use clap::{Parser, Subcommand};
+use mousecurve_core::config::{self, Config, Source};
+use mousecurve_core::ipc::{self, Message};
 use std::io::{BufRead, BufReader};
 use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 
+#[derive(Parser)]
+#[command(name = "mousecurvectl", version, about = "Control mousecurve's engine and import curves")]
+struct Arguments {
+    #[command(subcommand)]
+    command: Command,
+}
+
 #[derive(Subcommand)]
-pub enum Command {
-    #[command(about = "Run the engine that applies the curve (the user service does this)")]
-    Engine,
+enum Command {
     #[command(about = "Show what the engine is doing")]
     Status,
     #[command(about = "Take the curve from a Raw Accel settings.json")]
@@ -18,9 +23,8 @@ pub enum Command {
     ImportYeetmouse { file: PathBuf },
 }
 
-pub fn run(command: Command) -> anyhow::Result<()> {
-    match command {
-        Command::Engine => unreachable!("main runs the engine"),
+fn main() -> anyhow::Result<()> {
+    match Arguments::parse().command {
         Command::Status => status()?,
         Command::ImportRawaccel { file } => import(Source::RawAccel, &file)?,
         Command::ImportYeetmouse { file } => import(Source::YeetMouse, &file)?,
@@ -43,7 +47,7 @@ fn status() -> anyhow::Result<()> {
     let stream = UnixStream::connect(&path).context("the engine is not running")?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line)?;
-    let Ok(Message::Status(status)) = serde_json::from_str(&line) else {
+    let Ok(Message::Status(status)) = Message::from_line(&line) else {
         anyhow::bail!("the engine sent something unexpected");
     };
     if !status.problem.is_empty() {

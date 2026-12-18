@@ -1,0 +1,21 @@
+[package]
+name = "mousecurve-core"
+description = "The curves, the settings file and the messages mousecurve's programs share"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+toml.workspace = true
+glam.workspace = true
+smart-default.workspace = true
+dirs.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

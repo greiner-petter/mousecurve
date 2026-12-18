@@ -18,7 +18,7 @@ build() {
 
 package() {
   cd "$startdir"
-  install -Dm755 target/release/mousecurve -t "$pkgdir/usr/bin"
+  install -Dm755 target/release/{mousecurve,mousecurved,mousecurvectl} -t "$pkgdir/usr/bin"
   install -Dm644 data/70-mousecurve.rules -t "$pkgdir/usr/lib/udev/rules.d"
   install -Dm644 data/mousecurve-modules.conf "$pkgdir/usr/lib/modules-load.d/mousecurve.conf"
   install -Dm644 data/mousecurve.service -t "$pkgdir/usr/lib/systemd/user"

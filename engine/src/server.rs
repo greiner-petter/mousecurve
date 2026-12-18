@@ -1,5 +1,5 @@
-use crate::ipc::{self, Message};
 use log::warn;
+use mousecurve_core::ipc::{self, Message};
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};

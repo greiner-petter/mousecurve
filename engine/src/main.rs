@@ -3,12 +3,12 @@ mod mouse;
 mod server;
 mod twin;
 
-use crate::config::{self, Config};
-use crate::ipc::{self, Message, Status};
 use anyhow::Context;
 use discovery::{Change, Monitor};
 use log::{error, info, warn};
 use mouse::{Mouse, Opened};
+use mousecurve_core::config::{self, Config};
+use mousecurve_core::ipc::{self, Message, Status};
 use nix::errno::Errno;
 use nix::sys::epoll::{Epoll, EpollCreateFlags, EpollEvent, EpollFlags, EpollTimeout};
 use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
@@ -34,7 +34,7 @@ const FIRST_TOKEN: u64 = 16;
 const REBIND_ATTEMPTS: u32 = 40;
 const REBIND_INTERVAL: Duration = Duration::from_millis(50);
 
-pub fn run() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     let path = config::path()?;
     let directory = path.parent().context("the config file has no folder")?;

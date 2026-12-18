@@ -1,35 +1,38 @@
-[package]
-name = "mousecurve"
+[workspace]
+resolver = "3"
+members = ["core", "engine", "cli", "gui"]
+
+[workspace.package]
 version = "0.2.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/greiner-petter/mousecurve"
 rust-version = "1.89"
-description = "Shape how your mouse accelerates"
 
-[dependencies]
+[workspace.dependencies]
+mousecurve-core = { path = "core" }
 anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1"
-evdev = "0.13"
-udev = "0.9"
-log = "0.4"
-env_logger = "0.11"
-clap = { version = "4", features = ["derive"] }
-pangocairo = "0.22"
-gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
-adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 glam = { version = "0.34.3", features = ["serde"] }
-nix = { version = "0.32.0", features = ["event", "inotify", "signal", "process", "fs"] }
 smart-default = "0.7"
 dirs = "7"
 tempfile = "3"
+evdev = "0.13"
+udev = "0.9"
+nix = "0.32.0"
+log = "0.4"
+env_logger = "0.11"
+clap = { version = "4", features = ["derive"] }
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
+pangocairo = "0.22"
 
-[lints.rust]
+[workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "warn", priority = -1 }
 mod_module_files = "warn"
 

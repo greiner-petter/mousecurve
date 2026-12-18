@@ -1,8 +1,8 @@
 use super::controls::{self, ChoiceRow, NavRow, SliderRow, Spec, SwitchRow, TextRow};
 use super::info::Info;
-use crate::accel::{AccelArgs, CapMode, Mode, Profile};
-use crate::config::Config;
 use adw::prelude::*;
+use mousecurve_core::accel::{AccelArgs, CapMode, Mode, Profile};
+use mousecurve_core::config::Config;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 

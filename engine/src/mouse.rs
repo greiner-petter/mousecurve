@@ -1,10 +1,10 @@
 use super::twin::{Twin, is_twin};
-use crate::accel::{DeviceTiming, Motion, Pipeline};
-use crate::config::{Config, MouseIdentity};
-use crate::ipc;
 use evdev::raw_stream::RawDevice;
 use evdev::{AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode, SynchronizationCode};
 use glam::IVec2;
+use mousecurve_core::accel::{DeviceTiming, Motion, Pipeline};
+use mousecurve_core::config::{Config, MouseIdentity};
+use mousecurve_core::ipc;
 use nix::errno::Errno;
 use nix::fcntl::{FcntlArg, OFlag, fcntl};
 use std::io;

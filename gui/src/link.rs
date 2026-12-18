@@ -1,7 +1,7 @@
-use crate::ipc::{self, Message};
 use gtk::gio;
 use gtk::glib;
 use gtk::prelude::*;
+use mousecurve_core::ipc::{self, Message};
 use std::time::Duration;
 
 const RETRY: Duration = Duration::from_millis(500);
@@ -24,7 +24,7 @@ async fn listen(on_message: &impl Fn(Option<Message>)) -> anyhow::Result<()> {
     let connection = gio::SocketClient::new().connect_future(&address).await?;
     let input = gio::DataInputStream::new(&connection.input_stream());
     while let Some(line) = input.read_line_utf8_future(glib::Priority::DEFAULT).await? {
-        match serde_json::from_str::<Message>(&line) {
+        match Message::from_line(&line) {
             Ok(message) => on_message(Some(message)),
             Err(error) => log::warn!("the engine sent something unexpected: {error}"),
         }

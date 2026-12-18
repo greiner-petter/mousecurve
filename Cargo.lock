@@ -772,26 +772,53 @@ dependencies = [
 ]
 
 [[package]]
-name = "mousecurve"
+name = "mousecurve-cli"
 version = "0.2.0"
 dependencies = [
  "anyhow",
  "clap",
+ "mousecurve-core",
+]
+
+[[package]]
+name = "mousecurve-core"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
  "dirs",
- "env_logger",
- "evdev",
  "glam",
- "gtk4",
- "libadwaita",
- "log",
- "nix 0.32.0",
- "pangocairo",
  "serde",
  "serde_json",
  "smart-default",
  "tempfile",
  "toml",
+]
+
+[[package]]
+name = "mousecurve-engine"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "env_logger",
+ "evdev",
+ "glam",
+ "log",
+ "mousecurve-core",
+ "nix 0.32.0",
  "udev",
+]
+
+[[package]]
+name = "mousecurve-gui"
+version = "0.2.0"
+dependencies = [
+ "anyhow",
+ "gtk4",
+ "libadwaita",
+ "log",
+ "mousecurve-core",
+ "nix 0.32.0",
+ "pangocairo",
 ]
 
 [[package]]

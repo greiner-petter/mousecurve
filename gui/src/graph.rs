@@ -1,8 +1,8 @@
-use crate::accel::{Axis, CurvePoint, Profile, sample_curve};
-use crate::config::Config;
 use gtk::cairo::Context;
 use gtk::glib;
 use gtk::prelude::*;
+use mousecurve_core::accel::{Axis, CurvePoint, Profile, sample_curve};
+use mousecurve_core::config::Config;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
