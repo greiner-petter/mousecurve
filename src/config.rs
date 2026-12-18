@@ -1,13 +1,18 @@
-pub mod rawaccel;
+mod rawaccel;
+#[cfg(test)]
+mod tests {
+    mod config;
+    mod rawaccel;
+}
 
 use crate::accel::{DeviceTiming, Profile, validate_profile, validate_timing};
-use anyhow::{Context, anyhow};
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
+use smart_default::SmartDefault;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-
-const MAX_FILE_BYTES: u64 = 1 << 20;
+use tempfile::NamedTempFile;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -17,85 +22,71 @@ pub struct Config {
     pub mice: Vec<MouseSettings>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(default)]
 pub struct MouseIdentity {
+    pub name: String,
     pub vendor: u16,
     pub product: u16,
-    pub name: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, SmartDefault, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MouseSettings {
-    pub name: String,
-    pub vendor: u16,
-    pub product: u16,
+    #[serde(flatten)]
+    pub identity: MouseIdentity,
+    #[default(true)]
     pub enabled: bool,
     #[serde(flatten)]
     pub timing: DeviceTiming,
 }
 
-impl Default for MouseSettings {
-    fn default() -> Self {
-        Self { name: String::new(), vendor: 0, product: 0, enabled: true, timing: DeviceTiming::default() }
-    }
-}
-
 impl MouseSettings {
-    pub fn for_mouse(identity: &MouseIdentity) -> Self {
-        Self { name: identity.name.clone(), vendor: identity.vendor, product: identity.product, ..Self::default() }
-    }
-
     pub fn matches(&self, identity: &MouseIdentity) -> bool {
-        self.vendor == identity.vendor
-            && self.product == identity.product
-            && (self.name.is_empty() || self.name == identity.name)
+        self.identity.vendor == identity.vendor
+            && self.identity.product == identity.product
+            && (self.identity.name.is_empty() || self.identity.name == identity.name)
     }
-
-    pub fn identity(&self) -> MouseIdentity {
-        MouseIdentity { vendor: self.vendor, product: self.product, name: self.name.clone() }
-    }
-}
-
-fn absolute_variable(name: &str) -> Option<PathBuf> {
-    std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute())
 }
 
 pub fn path() -> anyhow::Result<PathBuf> {
-    let config = absolute_variable("XDG_CONFIG_HOME")
-        .or_else(|| absolute_variable("HOME").map(|home| home.join(".config")))
-        .context("neither XDG_CONFIG_HOME nor HOME is set")?;
+    let config = dirs::config_dir().context("neither XDG_CONFIG_HOME nor HOME is set")?;
     Ok(config.join("mousecurve").join("config.toml"))
-}
-
-pub fn check_curve(curve: &Profile) -> anyhow::Result<()> {
-    validate_profile(curve).map_err(anyhow::Error::msg)
 }
 
 impl Config {
     pub fn parse(text: &str) -> anyhow::Result<Self> {
         let config: Config = toml::from_str(text)?;
-        check_curve(&config.curve).context("the curve")?;
+        validate_profile(&config.curve).context("the curve")?;
         for mouse in &config.mice {
-            validate_timing(&mouse.timing).map_err(|problem| anyhow!("{}: {problem}", mouse.name))?;
+            let MouseIdentity { vendor, product, .. } = mouse.identity;
+            validate_timing(&mouse.timing).with_context(|| format!("mouse {vendor:04x}:{product:04x}"))?;
         }
         Ok(config)
     }
 
-    pub fn to_toml(&self) -> String {
-        toml::to_string(self).unwrap_or_default()
-    }
-
     pub fn load(path: &Path) -> anyhow::Result<Self> {
-        match read_small(path).with_context(|| format!("reading {}", path.display()))? {
-            Some(text) => Self::parse(&text).with_context(|| format!("{} has a problem", path.display())),
-            None => Ok(Self::default()),
-        }
+        let text = match fs::read_to_string(path) {
+            Ok(text) => text,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
+        };
+        Self::parse(&text).with_context(|| format!("{} has a problem", path.display()))
     }
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        check_curve(&self.curve)?;
-        write_atomic(path, &self.to_toml())
+        validate_profile(&self.curve)?;
+        let text = toml::to_string(self)?;
+        let directory = path.parent().context("the config file has no folder")?;
+        let write = || -> io::Result<()> {
+            fs::create_dir_all(directory)?;
+            let mut file = NamedTempFile::new_in(directory)?;
+            file.write_all(text.as_bytes())?;
+            file.as_file().sync_all()?;
+            file.persist(path)?;
+            Ok(())
+        };
+        write().with_context(|| format!("writing {}", path.display()))
     }
 
     pub fn mouse(&self, identity: &MouseIdentity) -> Option<&MouseSettings> {
@@ -103,54 +94,21 @@ impl Config {
     }
 
     pub fn mouse_mut(&mut self, identity: &MouseIdentity) -> &mut MouseSettings {
-        let index = match self.mice.iter().position(|mouse| mouse.matches(identity)) {
-            Some(index) => index,
-            None => {
-                self.mice.push(MouseSettings::for_mouse(identity));
-                self.mice.len() - 1
-            }
-        };
+        let index = self.mice.iter().position(|mouse| mouse.matches(identity)).unwrap_or_else(|| {
+            self.mice.push(MouseSettings { identity: identity.clone(), ..MouseSettings::default() });
+            self.mice.len() - 1
+        });
         &mut self.mice[index]
     }
 
     pub fn import_rawaccel(&mut self, json: &str) -> anyhow::Result<String> {
         let imported = rawaccel::import(json)?;
-        let (name, curve) = imported.profiles.into_iter().next().context("the file has no curve in it")?;
-        self.curve = curve;
+        self.curve = imported.curve;
         for mouse in imported.mice {
-            if self.mouse(&mouse.identity()).is_none() {
+            if self.mouse(&mouse.identity).is_none() {
                 self.mice.push(mouse);
             }
         }
-        Ok(name)
+        Ok(imported.name)
     }
-}
-
-fn read_small(path: &Path) -> io::Result<Option<String>> {
-    match fs::File::open(path) {
-        Ok(file) => {
-            if file.metadata()?.len() > MAX_FILE_BYTES {
-                return Err(io::Error::other(format!("larger than {MAX_FILE_BYTES} bytes")));
-            }
-            io::read_to_string(file).map(Some)
-        }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
-    }
-}
-
-fn write_atomic(path: &Path, text: &str) -> anyhow::Result<()> {
-    let write = || -> io::Result<()> {
-        if let Some(directory) = path.parent() {
-            fs::create_dir_all(directory)?;
-        }
-        let mut temporary = path.as_os_str().to_owned();
-        temporary.push(".new");
-        let temporary = PathBuf::from(temporary);
-        let mut file = fs::File::create(&temporary)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        fs::rename(&temporary, path)
-    };
-    write().with_context(|| format!("writing {}", path.display()))
 }

@@ -4,8 +4,6 @@ mod config;
 mod engine;
 mod gui;
 mod ipc;
-#[cfg(test)]
-mod tests;
 
 use clap::Parser;
 

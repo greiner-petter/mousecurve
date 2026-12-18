@@ -33,7 +33,7 @@ pub fn run(command: Command) -> anyhow::Result<()> {
 }
 
 fn status() -> anyhow::Result<()> {
-    let path = ipc::socket_path().context("XDG_RUNTIME_DIR is not set")?;
+    let path = ipc::socket_path()?;
     let stream = UnixStream::connect(&path).context("the engine is not running")?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line)?;

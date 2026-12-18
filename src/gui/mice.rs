@@ -24,7 +24,7 @@ fn entries(settings: &Config, connected: &[ipc::Mouse]) -> Vec<Entry> {
         .collect();
     for mouse in &settings.mice {
         if !entries.iter().any(|entry| mouse.matches(&entry.identity)) {
-            entries.push(Entry { identity: mouse.identity(), connected: false });
+            entries.push(Entry { identity: mouse.identity.clone(), connected: false });
         }
     }
     entries

@@ -23,6 +23,8 @@ adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 glam = { version = "0.34.3", features = ["serde"] }
 nix = { version = "0.32.0", features = ["event", "inotify", "signal", "process", "fs"] }
 smart-default = "0.7"
+dirs = "7"
+tempfile = "3"
 
 [lints.rust]
 unsafe_op_in_unsafe_fn = "deny"

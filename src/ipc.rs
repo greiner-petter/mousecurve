@@ -1,11 +1,9 @@
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
-pub fn socket_path() -> Option<PathBuf> {
-    std::env::var_os("XDG_RUNTIME_DIR")
-        .map(PathBuf::from)
-        .filter(|path| path.is_absolute())
-        .map(|directory| directory.join("mousecurve.sock"))
+pub fn socket_path() -> anyhow::Result<PathBuf> {
+    Ok(dirs::runtime_dir().context("XDG_RUNTIME_DIR is not set")?.join("mousecurve.sock"))
 }
 
 pub const STEP_ASIDE: &str = "step_aside\n";

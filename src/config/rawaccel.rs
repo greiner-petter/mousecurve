@@ -1,5 +1,5 @@
-use super::MouseSettings;
-use crate::accel::{AccelArgs, CapMode, DeviceTiming, Mode, Profile, SpeedArgs, Vec2};
+use super::{MouseIdentity, MouseSettings};
+use crate::accel::{AccelArgs, CapMode, DeviceTiming, Mode, Profile, SpeedArgs, Vec2, validate_profile};
 use anyhow::{Context, bail};
 use serde_json::Value;
 
@@ -101,8 +101,8 @@ fn profile(raw: &Value) -> anyhow::Result<Profile> {
         ud_ratio: number(raw, "U/D output DPI ratio (up sens multiplier)", d.ud_ratio),
         rotation_degrees: number(raw, "Degrees of rotation", d.rotation_degrees),
         snap_degrees: number(raw, "Degrees of angle snapping", d.snap_degrees),
-        speed_min: 0.0,
         speed_max: number(raw, "Input Speed Cap", d.speed_max),
+        ..d
     })
 }
 
@@ -123,7 +123,7 @@ fn mouse(raw: &Value) -> Option<MouseSettings> {
     let config = raw.get("config").unwrap_or(&none);
     let d = DeviceTiming::default();
     let whole = |key, default: u32| {
-        config.get(key).and_then(Value::as_i64).map_or(default, |v| u32::try_from(v.max(0)).unwrap_or(u32::MAX))
+        config.get(key).and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or(default)
     };
     let timing = DeviceTiming {
         dpi: whole("DPI (normalizes input speed unit: counts/ms -> in/s)", d.dpi),
@@ -132,24 +132,23 @@ fn mouse(raw: &Value) -> Option<MouseSettings> {
         time_min_ms: number(config, "minimumTime", d.time_min_ms),
         time_max_ms: number(config, "maximumTime", d.time_max_ms),
     };
-    Some(MouseSettings { name: String::new(), vendor, product, enabled: !flag(config, "disable", false), timing })
+    let identity = MouseIdentity { vendor, product, ..MouseIdentity::default() };
+    Some(MouseSettings { identity, enabled: !flag(config, "disable", false), timing })
 }
 
-#[derive(Clone, Debug, PartialEq)]
 pub struct Imported {
-    pub profiles: Vec<(String, Profile)>,
+    pub name: String,
+    pub curve: Profile,
     pub mice: Vec<MouseSettings>,
 }
 
 pub fn import(json: &str) -> anyhow::Result<Imported> {
     let raw: Value = serde_json::from_str(json).context("this is not a Raw Accel settings file")?;
-    let list = |key| raw.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
-    let mut profiles = Vec::new();
-    for raw in list("profiles") {
-        let name = raw.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
-        let profile = profile(raw).with_context(|| format!("profile \"{name}\""))?;
-        super::check_curve(&profile).with_context(|| format!("profile \"{name}\""))?;
-        profiles.push((name, profile));
-    }
-    Ok(Imported { profiles, mice: list("devices").iter().filter_map(mouse).collect() })
+    let first = raw.get("profiles").and_then(|profiles| profiles.get(0)).context("the file has no curve in it")?;
+    let name = first.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let curve = profile(first)
+        .and_then(|curve| validate_profile(&curve).map(|()| curve))
+        .with_context(|| format!("profile \"{name}\""))?;
+    let mice = raw.get("devices").and_then(Value::as_array).into_iter().flatten().filter_map(mouse).collect();
+    Ok(Imported { name, curve, mice })
 }

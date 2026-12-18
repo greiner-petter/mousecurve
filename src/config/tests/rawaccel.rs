@@ -76,8 +76,8 @@ const RAW_ACCEL_SETTINGS: &str = r#"{
 #[test]
 fn imports_raw_accel_settings() {
     let imported = rawaccel::import(RAW_ACCEL_SETTINGS).unwrap();
-    let (name, profile) = &imported.profiles[0];
-    assert_eq!(name, "default");
+    let profile = &imported.curve;
+    assert_eq!(imported.name, "default");
     assert_eq!(profile.accel_x.mode, Mode::Classic);
     assert_eq!(profile.accel_x.acceleration, 0.02);
     assert_eq!(profile.accel_x.cap.y, 2.0);
@@ -87,7 +87,7 @@ fn imports_raw_accel_settings() {
     assert_eq!(profile.sensitivity, 1.2);
     assert_eq!(profile.rotation_degrees, 2.0);
     let mouse = &imported.mice[0];
-    assert_eq!((mouse.vendor, mouse.product), (0x046d, 0xc539));
+    assert_eq!((mouse.identity.vendor, mouse.identity.product), (0x046d, 0xc539));
     assert!(mouse.enabled);
     assert_eq!(mouse.timing.dpi, 800);
     assert_eq!(mouse.timing.polling_rate, 1000);
@@ -96,4 +96,14 @@ fn imports_raw_accel_settings() {
 #[test]
 fn rejects_invalid_json() {
     assert!(rawaccel::import("{ not json").is_err());
+}
+
+#[test]
+fn only_the_first_profile_counts() {
+    let broken_second = RAW_ACCEL_SETTINGS.replacen(
+        "\"profiles\": [",
+        "\"profiles\": [{ \"name\": \"first\" }, { \"name\": \"broken\", \"Output DPI\": 0.0 },",
+        1,
+    );
+    assert_eq!(rawaccel::import(&broken_second).unwrap().name, "first");
 }

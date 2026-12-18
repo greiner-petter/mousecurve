@@ -40,7 +40,7 @@ pub fn run() -> anyhow::Result<()> {
     let directory = path.parent().context("the config file has no folder")?;
     std::fs::create_dir_all(directory).with_context(|| format!("creating {}", directory.display()))?;
     info!("following {}", path.display());
-    let socket = ipc::socket_path().context("XDG_RUNTIME_DIR is not set")?;
+    let socket = ipc::socket_path()?;
     let (server, predecessor) = match Server::bind(&socket).context("opening the socket for windows")? {
         Some(server) => (server, None),
         None => {

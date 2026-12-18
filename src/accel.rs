@@ -5,7 +5,11 @@ mod plot;
 mod profile;
 mod smoothing;
 #[cfg(test)]
-mod tests;
+mod tests {
+    mod accelerator;
+    mod curves;
+    mod validation;
+}
 mod validation;
 
 use curves::Curve;

@@ -1,11 +1,12 @@
 use crate::accel::{AccelArgs, Mode, Profile};
 use crate::config::{Config, MouseIdentity, MouseSettings};
 use std::path::PathBuf;
+use tempfile::TempDir;
 
-fn scratch(test: &str) -> PathBuf {
-    let directory = std::env::temp_dir().join(format!("mousecurve-test-{}-{test}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&directory);
-    directory.join("config.toml")
+fn scratch() -> (TempDir, PathBuf) {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("mousecurve").join("config.toml");
+    (directory, path)
 }
 
 fn identity(vendor: u16, product: u16, name: &str) -> MouseIdentity {
@@ -14,12 +15,13 @@ fn identity(vendor: u16, product: u16, name: &str) -> MouseIdentity {
 
 #[test]
 fn a_missing_file_means_the_defaults() {
-    assert_eq!(Config::load(&scratch("missing")).unwrap(), Config::default());
+    let (_directory, path) = scratch();
+    assert_eq!(Config::load(&path).unwrap(), Config::default());
 }
 
 #[test]
 fn the_file_round_trips() {
-    let path = scratch("round-trip");
+    let (_directory, path) = scratch();
     let mut config = Config {
         curve: Profile { accel_x: AccelArgs { mode: Mode::Natural, ..AccelArgs::default() }, ..Profile::default() },
         ..Config::default()
@@ -38,11 +40,26 @@ fn invalid_curves_are_rejected() {
 #[test]
 fn mouse_settings_match_by_id_and_name() {
     let config = Config {
-        mice: vec![MouseSettings { enabled: false, ..MouseSettings::for_mouse(&identity(1, 2, "Receiver Mouse")) }],
+        mice: vec![MouseSettings {
+            identity: identity(1, 2, "Receiver Mouse"),
+            enabled: false,
+            ..MouseSettings::default()
+        }],
         ..Config::default()
     };
     assert!(!config.mouse(&identity(1, 2, "Receiver Mouse")).unwrap().enabled);
     assert!(config.mouse(&identity(1, 2, "Receiver Keyboard")).is_none());
-    let any = MouseSettings { name: String::new(), vendor: 1, product: 2, ..MouseSettings::default() };
+    let any = MouseSettings { identity: identity(1, 2, ""), ..MouseSettings::default() };
     assert!(any.matches(&identity(1, 2, "Whatever")));
+}
+
+#[test]
+fn the_mouse_table_keeps_its_layout() {
+    let mut config = Config::default();
+    config.mouse_mut(&identity(0x046d, 0xc08b, "G Pro")).timing.dpi = 1600;
+    let text = toml::to_string(&config).unwrap();
+    let mouse = &text[text.find("[[mouse]]").unwrap()..];
+    assert!(
+        mouse.starts_with("[[mouse]]\nname = \"G Pro\"\nvendor = 1133\nproduct = 49291\nenabled = true\ndpi = 1600\n")
+    );
 }

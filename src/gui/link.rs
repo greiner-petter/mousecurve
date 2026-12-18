@@ -19,7 +19,7 @@ pub fn follow(on_message: impl Fn(Option<Message>) + 'static) {
 }
 
 async fn listen(on_message: &impl Fn(Option<Message>)) -> anyhow::Result<()> {
-    let path = ipc::socket_path().ok_or_else(|| anyhow::anyhow!("XDG_RUNTIME_DIR is not set"))?;
+    let path = ipc::socket_path()?;
     let address = gio::UnixSocketAddress::new(&path);
     let connection = gio::SocketClient::new().connect_future(&address).await?;
     let input = gio::DataInputStream::new(&connection.input_stream());

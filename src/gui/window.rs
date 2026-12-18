@@ -2,8 +2,8 @@ use super::desktop::Desktop;
 use super::editor::Editor;
 use super::graph::Graph;
 use super::{link, mice, service};
-use crate::accel::Profile;
-use crate::config::{self, Config};
+use crate::accel::{Profile, validate_profile};
+use crate::config::Config;
 use crate::ipc::{Message, Status};
 use adw::prelude::*;
 use gtk::{gio, glib};
@@ -200,7 +200,7 @@ impl Window {
 
     fn profile_edited(self: &Rc<Self>) {
         self.graph.redraw();
-        let problem = config::check_curve(&self.config.borrow().curve).err().map(|error| error.to_string());
+        let problem = validate_profile(&self.config.borrow().curve).err().map(|error| error.to_string());
         self.editor.show_problem(problem.as_deref());
         if problem.is_some() {
             return;
@@ -227,7 +227,7 @@ impl Window {
 
     fn write(&self) {
         let mut config = self.config.borrow().clone();
-        if config::check_curve(&config.curve).is_err() {
+        if validate_profile(&config.curve).is_err() {
             config.curve = self.saved.borrow().curve.clone();
         }
         if config == *self.saved.borrow() {

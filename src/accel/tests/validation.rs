@@ -2,7 +2,7 @@ use crate::accel::{AccelArgs, DeviceTiming, Mode, Profile, SpeedArgs, validate_p
 
 #[test]
 fn default_profile_is_valid() {
-    assert_eq!(validate_profile(&Profile::default()), Ok(()));
+    validate_profile(&Profile::default()).unwrap();
 }
 
 #[test]
@@ -11,7 +11,10 @@ fn classic_exponent_must_exceed_one() {
         accel_x: AccelArgs { mode: Mode::Classic, exponent_classic: 1.0, ..AccelArgs::default() },
         ..Profile::default()
     };
-    assert_eq!(validate_profile(&profile), Err("horizontal curve: classic exponent must be greater than 1".into()));
+    assert_eq!(
+        validate_profile(&profile).unwrap_err().to_string(),
+        "horizontal curve: classic exponent must be greater than 1"
+    );
 }
 
 #[test]
@@ -21,8 +24,8 @@ fn lookup_points_must_increase() {
         ..Profile::default()
     };
     assert_eq!(
-        validate_profile(&profile),
-        Err("horizontal curve: lookup points must have positive, increasing speeds".into())
+        validate_profile(&profile).unwrap_err().to_string(),
+        "horizontal curve: lookup points must have positive, increasing speeds"
     );
 }
 
@@ -30,23 +33,23 @@ fn lookup_points_must_increase() {
 fn vertical_curve_is_checked_only_in_component_mode() {
     let broken = AccelArgs { smooth: 2.0, ..AccelArgs::default() };
     let whole = Profile { accel_y: broken.clone(), ..Profile::default() };
-    assert_eq!(validate_profile(&whole), Ok(()));
+    validate_profile(&whole).unwrap();
     let component =
         Profile { accel_y: broken, speed: SpeedArgs { whole: false, ..SpeedArgs::default() }, ..Profile::default() };
-    assert_eq!(validate_profile(&component), Err("vertical curve: smooth must be between 0 and 1".into()));
+    assert_eq!(validate_profile(&component).unwrap_err().to_string(), "vertical curve: smooth must be between 0 and 1");
 }
 
 #[test]
 fn non_finite_numbers_are_rejected() {
     let profile = Profile { sensitivity: f64::NAN, ..Profile::default() };
-    assert_eq!(validate_profile(&profile), Err("sensitivity must be a finite number".into()));
+    assert_eq!(validate_profile(&profile).unwrap_err().to_string(), "sensitivity must be a finite number");
     let mut profile = Profile::default();
     profile.accel_x.cap.y = f64::INFINITY;
-    assert_eq!(validate_profile(&profile), Err("accel_x.cap must be a finite number".into()));
+    assert_eq!(validate_profile(&profile).unwrap_err().to_string(), "accel_x.cap must be a finite number");
 }
 
 #[test]
 fn timing_range_must_be_ordered() {
     let timing = DeviceTiming { time_min_ms: 5.0, time_max_ms: 1.0, ..DeviceTiming::default() };
-    assert_eq!(validate_timing(&timing), Err("maximum time is less than minimum time".into()));
+    assert_eq!(validate_timing(&timing).unwrap_err().to_string(), "maximum time is less than minimum time");
 }

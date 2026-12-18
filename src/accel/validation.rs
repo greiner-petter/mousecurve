@@ -1,4 +1,5 @@
 use crate::accel::{AccelArgs, CapMode, DeviceTiming, Mode, Profile};
+use anyhow::bail;
 use serde::Serialize;
 
 fn failed<'a>(checks: impl IntoIterator<Item = (bool, &'a str)>) -> Vec<&'a str> {
@@ -53,12 +54,14 @@ fn non_finite(value: &toml::Value, path: &str) -> Option<String> {
     }
 }
 
-fn check_finite(settings: &impl Serialize) -> Result<(), String> {
-    let value = toml::Value::try_from(settings).map_err(|error| error.to_string())?;
-    non_finite(&value, "").map_or(Ok(()), |path| Err(format!("{path} must be a finite number")))
+fn check_finite(settings: &impl Serialize) -> anyhow::Result<()> {
+    match non_finite(&toml::Value::try_from(settings)?, "") {
+        Some(path) => bail!("{path} must be a finite number"),
+        None => Ok(()),
+    }
 }
 
-pub fn validate_profile(p: &Profile) -> Result<(), String> {
+pub fn validate_profile(p: &Profile) -> anyhow::Result<()> {
     check_finite(p)?;
     let s = &p.speed;
     let mut problems: Vec<String> = p
@@ -81,14 +84,14 @@ pub fn validate_profile(p: &Profile) -> Result<(), String> {
         .into_iter()
         .map(String::from),
     );
-    if problems.is_empty() { Ok(()) } else { Err(problems.join("; ")) }
+    if problems.is_empty() { Ok(()) } else { bail!(problems.join("; ")) }
 }
 
-pub fn validate_timing(timing: &DeviceTiming) -> Result<(), String> {
+pub fn validate_timing(timing: &DeviceTiming) -> anyhow::Result<()> {
     check_finite(timing)?;
     let problems = failed([
         (timing.time_min_ms <= 0.0, "minimum time must be positive"),
         (timing.time_max_ms < timing.time_min_ms, "maximum time is less than minimum time"),
     ]);
-    if problems.is_empty() { Ok(()) } else { Err(problems.join("; ")) }
+    if problems.is_empty() { Ok(()) } else { bail!(problems.join("; ")) }
 }
