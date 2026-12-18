@@ -827,6 +827,7 @@ dependencies = [
  "log",
  "mousecurve-core",
  "nix 0.32.0",
+ "slab",
  "udev",
 ]
 

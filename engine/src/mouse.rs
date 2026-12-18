@@ -114,6 +114,9 @@ impl Mouse {
         let twin = Twin::mirror(&self.device).inspect_err(|_| {
             let _ = self.device.ungrab();
         })?;
+        while self.device.fetch_events().is_ok_and(|events| events.count() > 0) {}
+        self.last_report = None;
+        self.dropped = false;
         self.twin = Some(twin);
         self.pressed = AttributeSet::new();
         self.reset_report();
