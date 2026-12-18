@@ -1,5 +1,5 @@
 use log::warn;
-use mousecurve_core::ipc::{self, Message};
+use mousecurve_core::ipc::{Message, Request};
 use std::collections::HashMap;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::fd::{AsFd, BorrowedFd};
@@ -10,16 +10,19 @@ use std::time::Duration;
 const HANDOVER_TIMEOUT: Duration = Duration::from_secs(5);
 pub const FIRST_TOKEN: u64 = 1 << 32;
 
+const MAX_PENDING_BYTES: usize = 1024;
+
+struct Client {
+    stream: UnixStream,
+    pending: Vec<u8>,
+    wants_speed: bool,
+}
+
 pub struct Server {
     listener: UnixListener,
     path: PathBuf,
-    clients: HashMap<u64, UnixStream>,
+    clients: HashMap<u64, Client>,
     next_token: u64,
-}
-
-pub enum Request {
-    None,
-    StepAside(UnixStream),
 }
 
 impl Server {
@@ -39,8 +42,8 @@ impl Server {
         Ok(Some(Self { listener, path: path.to_owned(), clients: HashMap::new(), next_token: FIRST_TOKEN }))
     }
 
-    pub fn has_clients(&self) -> bool {
-        !self.clients.is_empty()
+    pub fn wants_speed(&self) -> bool {
+        self.clients.values().any(|client| client.wants_speed)
     }
 
     pub fn accept(&mut self, greeting: &Message) -> Vec<u64> {
@@ -53,30 +56,46 @@ impl Server {
             let token = self.next_token;
             self.next_token += 1;
             accepted.push(token);
-            self.clients.insert(token, stream);
+            self.clients.insert(token, Client { stream, pending: Vec::new(), wants_speed: false });
         }
         accepted
     }
 
     pub fn client(&self, token: u64) -> Option<&UnixStream> {
-        self.clients.get(&token)
+        self.clients.get(&token).map(|client| &client.stream)
     }
 
-    pub fn read(&mut self, token: u64) -> Request {
-        let Some(stream) = self.clients.get_mut(&token) else { return Request::None };
-        let mut buffer = [0; 64];
-        match stream.read(&mut buffer) {
-            Ok(count) if count > 0 && buffer[..count] == *ipc::STEP_ASIDE.as_bytes() => {
-                let stream = self.clients.remove(&token).expect("present");
-                let _ = stream.set_nonblocking(false);
-                Request::StepAside(stream)
-            }
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => Request::None,
+    pub fn read(&mut self, token: u64) -> Option<UnixStream> {
+        let client = self.clients.get_mut(&token)?;
+        let mut buffer = [0; 256];
+        match client.stream.read(&mut buffer) {
+            Ok(count) if count > 0 => client.pending.extend_from_slice(&buffer[..count]),
+            Err(error) if error.kind() == io::ErrorKind::WouldBlock => return None,
             _ => {
                 self.clients.remove(&token);
-                Request::None
+                return None;
             }
         }
+        while let Some(end) = client.pending.iter().position(|&byte| byte == b'\n') {
+            let line: Vec<u8> = client.pending.drain(..=end).collect();
+            match std::str::from_utf8(&line).ok().and_then(Request::from_line) {
+                Some(Request::Speed) => client.wants_speed = true,
+                Some(Request::StepAside) => {
+                    let stream = self.clients.remove(&token)?.stream;
+                    let _ = stream.set_nonblocking(false);
+                    return Some(stream);
+                }
+                None => {
+                    warn!("dropping a client that sent something unexpected");
+                    self.clients.remove(&token);
+                    return None;
+                }
+            }
+        }
+        if client.pending.len() > MAX_PENDING_BYTES {
+            self.clients.remove(&token);
+        }
+        None
     }
 
     pub fn broadcast(&mut self, message: &Message) {
@@ -84,14 +103,19 @@ impl Server {
             return;
         }
         let line = message.to_line();
-        self.clients.retain(|_, stream| send(stream, &line));
+        self.clients.retain(|_, client| send(&mut client.stream, &line));
+    }
+
+    pub fn broadcast_speed(&mut self, speed: f64) {
+        let line = Message::Speed(speed).to_line();
+        self.clients.retain(|_, client| !client.wants_speed || send(&mut client.stream, &line));
     }
 }
 
 pub fn ask_to_step_aside(path: &Path) -> anyhow::Result<UnixStream> {
     let mut stream = UnixStream::connect(path)?;
     stream.set_read_timeout(Some(HANDOVER_TIMEOUT))?;
-    stream.write_all(ipc::STEP_ASIDE.as_bytes())?;
+    stream.write_all(Request::StepAside.to_line().as_bytes())?;
     let expected = Message::SteppedAside.to_line();
     let mut reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();

@@ -2,7 +2,7 @@ use super::twin::{Twin, is_twin};
 use evdev::raw_stream::RawDevice;
 use evdev::{AttributeSet, EventType, InputEvent, KeyCode, RelativeAxisCode, SynchronizationCode};
 use glam::IVec2;
-use mousecurve_core::accel::{DeviceTiming, Motion, Pipeline};
+use mousecurve_core::accel::{DeviceTiming, Motion, Pipeline, Profile};
 use mousecurve_core::config::{Config, MouseIdentity};
 use mousecurve_core::ipc;
 use nix::errno::Errno;
@@ -98,7 +98,9 @@ impl Mouse {
         }
         let default_timing = DeviceTiming::default();
         let timing = mouse.map_or(&default_timing, |mouse| &mouse.timing);
-        self.pipeline = Some(Pipeline::new(&config.curve, timing));
+        let pass_through = Profile::default();
+        let curve = if config.active { &config.curve } else { &pass_through };
+        self.pipeline = Some(Pipeline::new(curve, timing));
         self.engage()
     }
 
@@ -106,10 +108,12 @@ impl Mouse {
         if self.twin.is_some() {
             return Ok(());
         }
-        let twin = Twin::mirror(&self.device)?;
         let grabbed = self.device.grab();
         self.held_elsewhere = grabbed.as_ref().is_err_and(|error| error.raw_os_error() == Some(Errno::EBUSY as i32));
         grabbed?;
+        let twin = Twin::mirror(&self.device).inspect_err(|_| {
+            let _ = self.device.ungrab();
+        })?;
         self.twin = Some(twin);
         self.pressed = AttributeSet::new();
         self.reset_report();

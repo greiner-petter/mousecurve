@@ -34,6 +34,8 @@ pub struct Window {
     toasts: adw::ToastOverlay,
     banner: adw::Banner,
     banner_action: Cell<BannerAction>,
+    title: adw::WindowTitle,
+    active_switch: gtk::Switch,
     path: std::path::PathBuf,
     config: Rc<RefCell<Config>>,
     saved: RefCell<Config>,
@@ -71,6 +73,11 @@ impl Window {
                 toasts: adw::ToastOverlay::new(),
                 banner: adw::Banner::new(""),
                 banner_action: Cell::new(BannerAction::None),
+                title: adw::WindowTitle::new("mousecurve", ""),
+                active_switch: gtk::Switch::builder()
+                    .valign(gtk::Align::Center)
+                    .tooltip_text("Turn acceleration on or off")
+                    .build(),
                 path,
                 graph: Graph::new(Rc::clone(&config)),
                 editor: Editor::new(Rc::clone(&config), changed),
@@ -116,7 +123,9 @@ impl Window {
             .primary(true)
             .build();
 
-        let header = adw::HeaderBar::builder().title_widget(&adw::WindowTitle::new("mousecurve", "")).build();
+        let header = adw::HeaderBar::builder().title_widget(&self.title).build();
+        self.active_switch.update_property(&[gtk::accessible::Property::Label("Acceleration")]);
+        header.pack_start(&self.active_switch);
         header.pack_end(&primary_button);
 
         let editor = self.editor.widget();
@@ -167,6 +176,9 @@ impl Window {
 
         self.banner.connect_button_clicked(weak!(self, |window, _| {
             window.banner_clicked();
+        }));
+        self.active_switch.connect_active_notify(weak!(self, |window, switch| {
+            window.set_active(switch.is_active());
         }));
         let weak = Rc::downgrade(self);
         self.window.connect_close_request(move |_| {
@@ -245,7 +257,23 @@ impl Window {
         }
     }
 
+    fn set_active(&self, active: bool) {
+        if self.config.borrow().active == active {
+            return;
+        }
+        self.config.borrow_mut().active = active;
+        self.show_active();
+        self.write();
+    }
+
+    fn show_active(&self) {
+        let active = self.config.borrow().active;
+        self.active_switch.set_active(active);
+        self.title.set_subtitle(if active { "" } else { "Acceleration off" });
+    }
+
     fn show_curve(&self) {
+        self.show_active();
         self.editor.refresh();
         self.editor.show_problem(None);
         self.graph.redraw();
@@ -292,10 +320,15 @@ impl Window {
     }
 
     fn file_changed(&self) {
+        let Ok(config) = Config::load(&self.path) else { return };
         if self.pending_save.borrow().is_some() {
+            if config.active != self.config.borrow().active {
+                self.config.borrow_mut().active = config.active;
+                self.saved.borrow_mut().active = config.active;
+                self.show_active();
+            }
             return;
         }
-        let Ok(config) = Config::load(&self.path) else { return };
         if config != *self.saved.borrow() {
             *self.saved.borrow_mut() = config.clone();
             *self.config.borrow_mut() = config;

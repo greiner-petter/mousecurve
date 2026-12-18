@@ -63,3 +63,12 @@ fn the_mouse_table_keeps_its_layout() {
         mouse.starts_with("[[mouse]]\nname = \"G Pro\"\nvendor = 1133\nproduct = 49291\nenabled = true\ndpi = 1600\n")
     );
 }
+
+#[test]
+fn acceleration_is_on_unless_the_file_says_off() {
+    assert!(Config::default().active);
+    assert!(Config::parse("").unwrap().active);
+    let off = Config::parse("active = false\n").unwrap();
+    assert!(!off.active);
+    assert_eq!(Config::parse(&toml::to_string(&off).unwrap()).unwrap(), off);
+}

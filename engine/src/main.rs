@@ -15,7 +15,7 @@ use nix::sys::inotify::{AddWatchFlags, InitFlags, Inotify};
 use nix::sys::signal::{SigSet, Signal};
 use nix::sys::signalfd::{SfdFlags, SignalFd};
 use nix::unistd::{AccessFlags, access};
-use server::{Request, Server};
+use server::Server;
 use std::collections::{HashMap, HashSet};
 use std::io::{self, Write};
 use std::os::fd::AsFd;
@@ -172,10 +172,9 @@ impl Engine {
     }
 
     fn read(&mut self, token: u64) -> io::Result<()> {
-        let Some(server) = &mut self.server else { return Ok(()) };
-        match server.read(token) {
-            Request::None => Ok(()),
-            Request::StepAside(successor) => self.step_aside(successor),
+        match self.server.as_mut().and_then(|server| server.read(token)) {
+            Some(successor) => self.step_aside(successor),
+            None => Ok(()),
         }
     }
 
@@ -242,11 +241,11 @@ impl Engine {
         }
         if let Some(speed) = latest
             && let Some(server) = &mut self.server
-            && server.has_clients()
+            && server.wants_speed()
             && self.last_speed.elapsed() >= SPEED_INTERVAL
         {
             self.last_speed = Instant::now();
-            server.broadcast(&Message::Speed(speed));
+            server.broadcast_speed(speed);
         }
     }
 
@@ -345,7 +344,7 @@ impl Engine {
         let mut mice: Vec<ipc::Mouse> = self.mice.values().map(|mouse| mouse.info()).collect();
         mice.sort_by(|a, b| a.name.cmp(&b.name));
         let missing_access = !self.denied.is_empty() || access(UINPUT, AccessFlags::R_OK | AccessFlags::W_OK).is_err();
-        let status = Status { problem: self.problem.clone(), missing_access, mice };
+        let status = Status { active: self.config.active, problem: self.problem.clone(), missing_access, mice };
         if status != self.status {
             self.status = status;
             if let Some(server) = &mut self.server {

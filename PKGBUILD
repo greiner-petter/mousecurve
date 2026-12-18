@@ -26,4 +26,11 @@ package() {
   ln -s ../mousecurve.service "$pkgdir/usr/lib/systemd/user/default.target.wants/mousecurve.service"
   install -Dm644 install/net.greinerpetter.mousecurve.desktop -t "$pkgdir/usr/share/applications"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+  local ctl=target/release/mousecurvectl share="$pkgdir/usr/share"
+  install -dm755 "$share/bash-completion/completions" "$share/zsh/site-functions" \
+    "$share/fish/vendor_completions.d" "$share/man/man1"
+  "$ctl" completions bash > "$share/bash-completion/completions/mousecurvectl"
+  "$ctl" completions zsh > "$share/zsh/site-functions/_mousecurvectl"
+  "$ctl" completions fish > "$share/fish/vendor_completions.d/mousecurvectl.fish"
+  "$ctl" manual "$share/man/man1"
 }

@@ -1,13 +1,22 @@
-use anyhow::Context;
+mod commands {
+    pub mod check;
+    pub mod docs;
+    pub mod import;
+    pub mod speed;
+    pub mod status;
+    pub mod switch;
+    pub mod watch;
+}
+mod connection;
+
 use clap::{Parser, Subcommand};
-use mousecurve_core::config::{self, Config, Source};
-use mousecurve_core::ipc::{self, Message};
-use std::io::{BufRead, BufReader};
-use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use clap_complete::Shell;
+use commands::{check, docs, import, speed, status, switch, watch};
+use mousecurve_core::config::Source;
+use std::path::PathBuf;
 
 #[derive(Parser)]
-#[command(name = "mousecurvectl", version, about = "Control mousecurve's engine and import curves")]
+#[command(name = "mousecurvectl", version, about)]
 struct Arguments {
     #[command(subcommand)]
     command: Command,
@@ -16,53 +25,47 @@ struct Arguments {
 #[derive(Subcommand)]
 enum Command {
     #[command(about = "Show what the engine is doing")]
-    Status,
+    Status {
+        #[arg(long, help = "Print the engine's status as JSON")]
+        json: bool,
+    },
+    #[command(about = "Print a line whenever the engine's state changes, for status bars")]
+    Watch {
+        #[arg(long, value_enum, default_value_t = watch::Format::Text)]
+        format: watch::Format,
+    },
+    #[command(about = "Turn acceleration on")]
+    On,
+    #[command(about = "Turn acceleration off; mice keep moving, without the curve")]
+    Off,
+    #[command(about = "Turn acceleration on if it is off, and off if it is on")]
+    Toggle,
+    #[command(about = "Print the mouse's speed in counts per millisecond while it moves")]
+    Speed,
+    #[command(about = "Check a settings file, by default the one in use")]
+    Check { file: Option<PathBuf> },
     #[command(about = "Take the curve from a Raw Accel settings.json")]
     ImportRawaccel { file: PathBuf },
     #[command(about = "Take the curve from a YeetMouse yeetmouse.conf")]
     ImportYeetmouse { file: PathBuf },
+    #[command(about = "Print the completion script for a shell")]
+    Completions { shell: Shell },
+    #[command(hide = true)]
+    Manual { directory: PathBuf },
 }
 
 fn main() -> anyhow::Result<()> {
     match Arguments::parse().command {
-        Command::Status => status()?,
-        Command::ImportRawaccel { file } => import(Source::RawAccel, &file)?,
-        Command::ImportYeetmouse { file } => import(Source::YeetMouse, &file)?,
+        Command::Status { json } => status::run(json),
+        Command::Watch { format } => watch::run(format),
+        Command::On => switch::run(switch::Change::On),
+        Command::Off => switch::run(switch::Change::Off),
+        Command::Toggle => switch::run(switch::Change::Toggle),
+        Command::Speed => speed::run(),
+        Command::Check { file } => check::run(file),
+        Command::ImportRawaccel { file } => import::run(Source::RawAccel, &file),
+        Command::ImportYeetmouse { file } => import::run(Source::YeetMouse, &file),
+        Command::Completions { shell } => docs::completions::<Arguments>(shell),
+        Command::Manual { directory } => docs::manual::<Arguments>(&directory),
     }
-    Ok(())
-}
-
-fn import(source: Source, file: &Path) -> anyhow::Result<()> {
-    let path = config::path()?;
-    let text = std::fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
-    let mut config = Config::load(&path)?;
-    let name = config.import(source, &text)?;
-    config.save(&path)?;
-    println!("now using \"{name}\"");
-    Ok(())
-}
-
-fn status() -> anyhow::Result<()> {
-    let path = ipc::socket_path()?;
-    let stream = UnixStream::connect(&path).context("the engine is not running")?;
-    let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line)?;
-    let Ok(Message::Status(status)) = Message::from_line(&line) else {
-        anyhow::bail!("the engine sent something unexpected");
-    };
-    if status.missing_access {
-        println!("no access to the mice or /dev/uinput yet: restart, or run `sudo udevadm trigger`");
-    }
-    if !status.problem.is_empty() {
-        println!("problem: {}", status.problem);
-    }
-    for mouse in status.mice {
-        let state = match (mouse.accelerated, mouse.held_elsewhere) {
-            (true, _) => "accelerated",
-            (false, true) => "held by another program",
-            (false, false) => "untouched",
-        };
-        println!("{:04x}:{:04x}  {state:<24} {}", mouse.vendor, mouse.product, mouse.name);
-    }
-    Ok(())
 }

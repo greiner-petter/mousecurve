@@ -16,9 +16,11 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, SmartDefault, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
+    #[default(true)]
+    pub active: bool,
     pub curve: Profile,
     #[serde(rename = "mouse", skip_serializing_if = "Vec::is_empty")]
     pub mice: Vec<MouseSettings>,
@@ -85,7 +87,7 @@ pub fn path() -> anyhow::Result<PathBuf> {
 }
 
 impl Config {
-    pub(crate) fn parse(text: &str) -> anyhow::Result<Self> {
+    pub fn parse(text: &str) -> anyhow::Result<Self> {
         let config: Config = toml::from_str(text)?;
         validate_profile(&config.curve).context("the curve")?;
         for mouse in &config.mice {
