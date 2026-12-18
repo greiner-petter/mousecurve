@@ -1,6 +1,3 @@
-//! The controls for the curve, in the sidebar. Everything applies as
-//! you change it.
-
 use super::controls::{self, ChoiceRow, NavRow, SliderRow, Spec, SwitchRow, TextRow};
 use super::info::Info;
 use crate::accel::{AccelArgs, CapMode, Mode, NORMALIZED_DPI, Profile};
@@ -11,10 +8,8 @@ use std::rc::Rc;
 
 type Changed = Rc<dyn Fn()>;
 
-/// The space between the sidebar's sections.
 const SECTION_GAP: i32 = 20;
 
-/// A number in the curve's own settings, shown only for curves that use it.
 struct CurveField {
     slider: Rc<SliderRow>,
     read: fn(&AccelArgs) -> f64,
@@ -22,10 +17,8 @@ struct CurveField {
     shown: fn(&AccelArgs) -> bool,
 }
 
-/// A number that applies to both directions, on one of the pages.
 struct ProfileField {
     slider: Rc<SliderRow>,
-    /// How the page's summary names it.
     name: &'static str,
     read: fn(&Profile) -> f64,
     write: fn(&mut Profile, f64),
@@ -35,7 +28,6 @@ fn has_cap(args: &AccelArgs) -> bool {
     matches!(args.mode, Mode::Classic | Mode::Power)
 }
 
-/// The curves in the order of their tiles, with their names and what they do.
 const MODES: [(Mode, &str, &str); 8] = [
     (Mode::NoAccel, "Off", "The pointer moves at the same rate as your hand, however fast you move."),
     (Mode::Classic, "Classic", "Sensitivity rises steadily the faster you move."),
@@ -51,7 +43,6 @@ fn mode_description(mode: Mode) -> &'static str {
     MODES.iter().find(|(m, ..)| *m == mode).map_or("", |(.., description)| description)
 }
 
-/// The shape a tile shows, as height over width, both from 0 to 1.
 fn mode_shape(mode: Mode, t: f64) -> f64 {
     match mode {
         Mode::NoAccel => 0.45,
@@ -119,14 +110,12 @@ impl CurveField {
     }
 }
 
-/// A curve field for the setting at `path`.
 macro_rules! curve {
     ($spec:expr, $($path:ident).+, $shown:expr $(,)?) => {
         CurveField::new($spec, |a| a.$($path).+, |a, v| a.$($path).+ = v, $shown)
     };
 }
 
-/// A profile field for the setting at `path`.
 macro_rules! profile {
     ($spec:expr, $($path:ident).+, $name:expr $(,)?) => {
         ProfileField::new($spec, |p| p.$($path).+, |p, v| p.$($path).+ = v, $name)
@@ -288,12 +277,9 @@ impl ProfileField {
     }
 }
 
-/// A page of settings behind a row at the bottom of the sidebar.
 struct Page {
     title: &'static str,
-    /// What the row says when nothing on the page differs from the default.
     unchanged: &'static str,
-    /// Whether the page only applies while both directions share one curve.
     shared_only: bool,
     sections: Vec<(Option<&'static str>, Vec<ProfileField>)>,
 }
@@ -430,8 +416,6 @@ fn parse_lookup(text: &str) -> Option<Vec<[f64; 2]>> {
         .collect()
 }
 
-/// One of the Horizontal / Vertical buttons: a dot in the curve's color and
-/// its name.
 fn axis_button(name: &str, class: &str) -> gtk::ToggleButton {
     let content = gtk::Box::builder().spacing(7).halign(gtk::Align::Center).build();
     content.append(&gtk::Label::builder().label("●").css_classes(["curve-dot", class]).build());
@@ -439,7 +423,6 @@ fn axis_button(name: &str, class: &str) -> gtk::ToggleButton {
     gtk::ToggleButton::builder().child(&content).hexpand(true).build()
 }
 
-/// Two chain links: joined while the curves are linked, apart once split.
 fn link_icon() -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder().content_width(16).content_height(16).build();
     area.set_draw_func(|area, cr, width, height| {
@@ -463,7 +446,6 @@ fn link_icon() -> gtk::DrawingArea {
     area
 }
 
-/// The sidebar's column: 20px between sections, 10px within them.
 fn column() -> gtk::Box {
     gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -513,8 +495,6 @@ pub struct Editor {
     config: Rc<RefCell<Config>>,
     changed: Changed,
     refreshing: Cell<bool>,
-    /// Whether the controls edit the vertical curve rather than the
-    /// horizontal or shared one.
     vertical: Cell<bool>,
     sensitivity: Rc<SliderRow>,
     link: gtk::ToggleButton,
@@ -533,7 +513,6 @@ pub struct Editor {
 }
 
 impl Editor {
-    /// The curve, out of the shared settings.
     fn profile(&self) -> std::cell::Ref<'_, Profile> {
         std::cell::Ref::map(self.config.borrow(), |config| &config.curve)
     }
@@ -607,13 +586,10 @@ impl Editor {
         editor
     }
 
-    /// The sidebar.
     pub fn widget(&self) -> &adw::NavigationView {
         &self.root
     }
 
-    /// Puts `widget` above the controls, scrolling with them, or takes it
-    /// out again with `None`.
     pub fn set_header(&self, widget: Option<&gtk::Widget>) {
         if let Some(old) = self.header.take() {
             self.content.remove(&old);
@@ -622,7 +598,6 @@ impl Editor {
             self.content.prepend(widget);
             self.header.replace(Some(widget.clone()));
         }
-        // Alone in the window, the column gets even margins.
         self.content.set_margin_start(if widget.is_some() { 12 } else { 6 });
     }
 
@@ -689,7 +664,6 @@ impl Editor {
         self.connect();
     }
 
-    /// A callback that runs `action` on the editor while it exists.
     fn on<T>(self: &Rc<Self>, action: impl Fn(&Self, T) + 'static) -> impl Fn(T) + 'static {
         weak!(self, |editor, value| {
             action(&editor, value);
@@ -747,7 +721,6 @@ impl Editor {
             {
                 let mut profile = editor.profile_mut();
                 profile.speed.whole = linked;
-                // Start the vertical curve as a copy of the horizontal one.
                 if !linked && profile.accel_y == AccelArgs::default() {
                     profile.accel_y = profile.accel_x.clone();
                 }
@@ -768,7 +741,6 @@ impl Editor {
         }
     }
 
-    /// The curve the controls edit.
     fn args<'a>(&self, profile: &'a Profile) -> &'a AccelArgs {
         if self.vertical.get() && !profile.speed.whole { &profile.accel_y } else { &profile.accel_x }
     }
@@ -777,7 +749,6 @@ impl Editor {
         if self.vertical.get() && !profile.speed.whole { &mut profile.accel_y } else { &mut profile.accel_x }
     }
 
-    /// Changes the curve, unless the change comes from loading it.
     fn edit(&self, change: impl FnOnce(&mut Profile)) {
         if !self.refreshing.get() {
             change(&mut self.profile_mut());
@@ -790,7 +761,6 @@ impl Editor {
         self.edit(|profile| change(self.args_mut(profile)));
     }
 
-    /// Shows a problem with the curve under the curve picker.
     pub fn show_problem(&self, problem: Option<&str>) {
         self.problem.set_label(problem.unwrap_or_default());
         self.problem.set_visible(problem.is_some());
@@ -801,8 +771,6 @@ impl Editor {
         let separate = !profile.speed.whole;
         let args = self.args(&profile);
         self.curve_info.set_text(mode_description(args.mode));
-        // The selected tile's drawing takes the accent color through the
-        // theme's own class; split, the curve colors come from the styles.
         for (mode, tile) in &self.tiles {
             if let Some(thumbnail) = tile.child().and_then(|content| content.first_child()) {
                 if *mode == args.mode && !separate {
@@ -824,7 +792,6 @@ impl Editor {
         self.lookup.row.set_visible(args.mode == Mode::Lookup);
         self.curve_list.set_visible(any || gain);
 
-        // Split, the controls take the color of the curve they edit.
         self.root.remove_css_class("split-h");
         self.root.remove_css_class("split-v");
         if separate {
@@ -848,7 +815,6 @@ impl Editor {
         }
     }
 
-    /// Loads the curve's values into the controls.
     pub fn refresh(&self) {
         self.refreshing.set(true);
         {

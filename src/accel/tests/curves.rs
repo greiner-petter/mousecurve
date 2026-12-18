@@ -191,8 +191,6 @@ fn synchronous_gain_has_no_visible_steps() {
     };
     let speeds = (20..=800).map(|i| f64::from(i) * 0.05);
     let gains: Vec<f64> = sample_curve(&profile, Axis::X, speeds).iter().map(|p| p.gain).collect();
-    // A step shows up as a spike in the second difference; a smooth curve
-    // sampled this finely has almost none.
     let largest_kink = gains.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f64::max);
     assert!(largest_kink < 1e-3, "gain kinks by {largest_kink}");
 }

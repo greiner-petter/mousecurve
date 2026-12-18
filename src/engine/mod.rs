@@ -1,6 +1,3 @@
-//! The background part: takes over every mouse, runs its motion through the
-//! curve and emits the result from a virtual twin device.
-
 mod discovery;
 mod mouse;
 mod server;
@@ -32,10 +29,8 @@ const WATCHER_TOKEN: u64 = 1;
 const SERVER_TOKEN: u64 = 2;
 const SIGNAL_TOKEN: u64 = 3;
 const SUCCESSOR_TOKEN: u64 = 4;
-/// Mice and windows share the tokens from here up.
 const FIRST_TOKEN: u64 = 16;
 
-/// How long to wait for a successor's socket to go away after it stopped.
 const REBIND_ATTEMPTS: u32 = 40;
 const REBIND_INTERVAL: Duration = Duration::from_millis(50);
 
@@ -75,8 +70,6 @@ pub fn run() -> anyhow::Result<()> {
     engine.run().context("the input loop stopped")
 }
 
-/// SIGTERM and SIGINT as a readable file, so stopping the service lets go of
-/// the mice through the normal drop path.
 fn termination_signals() -> io::Result<SignalFd> {
     let mut set = SigSet::empty();
     set.add(Signal::SIGTERM);
@@ -85,8 +78,7 @@ fn termination_signals() -> io::Result<SignalFd> {
     Ok(SignalFd::with_flags(&set, SfdFlags::SFD_CLOEXEC)?)
 }
 
-/// Becomes readable when a file in `directory` changes. Watching the
-/// directory rather than the file sees the atomic renames that replace it.
+/// The directory rather than the file, to see the atomic renames that replace it.
 fn watch_directory(directory: &Path) -> io::Result<Inotify> {
     let watcher = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC)?;
     let events = AddWatchFlags::IN_CLOSE_WRITE
@@ -102,13 +94,9 @@ struct Engine {
     epoll: Epoll,
     monitor: Monitor,
     watcher: Inotify,
-    /// None while a newer engine has the mice.
     server: Option<Server>,
     socket: PathBuf,
-    /// The engine this one took over from. It takes the mice back once this
-    /// connection closes, which happens however this process ends.
     _predecessor: Option<UnixStream>,
-    /// The newer engine this one stepped aside for, while it runs.
     successor: Option<UnixStream>,
     signals: SignalFd,
     path: PathBuf,
@@ -121,7 +109,6 @@ struct Engine {
 }
 
 impl Engine {
-    /// Wakes the loop with `token` when `fd` has something to read.
     fn watch(&self, fd: impl AsFd, token: u64) -> io::Result<()> {
         Ok(self.epoll.add(fd, EpollEvent::new(EpollFlags::EPOLLIN, token))?)
     }
@@ -188,13 +175,11 @@ impl Engine {
         }
     }
 
-    /// Lets go of every mouse and the socket for a newer engine, until it stops.
     fn step_aside(&mut self, mut successor: UnixStream) -> io::Result<()> {
         info!("stepping aside for a newer engine");
         for token in self.mice.keys().copied().collect::<Vec<_>>() {
             self.remove(token);
         }
-        // Dropping the server closes every window; they find the new engine.
         self.server = None;
         self.status = Status::default();
         successor.write_all(Message::SteppedAside.to_line().as_bytes())?;
@@ -205,7 +190,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Takes the mice back once the newer engine stopped.
     fn resume(&mut self) -> io::Result<()> {
         if let Some(successor) = self.successor.take() {
             self.epoll.delete(&successor)?;
@@ -284,8 +268,6 @@ impl Engine {
         self.mice.insert(token, mouse);
     }
 
-    /// Follows the files. A broken file keeps the previous settings in
-    /// place and is reported to open windows.
     fn reload(&mut self) {
         self.problem = match Config::load(&self.path) {
             Ok(config) => {
@@ -336,7 +318,6 @@ impl Engine {
         }
     }
 
-    /// Tells open windows what changed, if anything did.
     fn publish(&mut self) {
         let mut mice: Vec<ipc::Mouse> = self.mice.values().map(|mouse| mouse.info()).collect();
         mice.sort_by(|a, b| a.name.cmp(&b.name));

@@ -1,10 +1,3 @@
-//! The curves, each a function from speed to sensitivity built from the
-//! settings, with Raw Accel's shapes.
-//!
-//! Each curve gives one formula, which is the sensitivity or, in gain mode,
-//! the gain; [`GainTable`] turns a gain into sensitivity. Caps limit that
-//! formula directly.
-
 mod classic;
 mod gain;
 mod jump;
@@ -16,7 +9,6 @@ mod synchronous;
 use crate::accel::{AccelArgs, Mode};
 use gain::GainTable;
 
-/// Sensitivity as a function of speed.
 pub struct Curve(Box<dyn Fn(f64) -> f64 + Send + Sync>);
 
 impl std::fmt::Debug for Curve {
@@ -25,9 +17,7 @@ impl std::fmt::Debug for Curve {
     }
 }
 
-/// Raw Accel 1.5's Motivity sigmoid, exp(ln(m) · tanh(e^g · ln(x/mid) / 2)),
-/// is exactly Synchronous with a smoothness of 0.5, the sync speed at the
-/// midpoint and gamma = ln(m) · e^g / 2.
+/// Raw Accel 1.5's Motivity sigmoid equals Synchronous with these settings.
 fn motivity_as_synchronous(args: &AccelArgs) -> AccelArgs {
     AccelArgs {
         mode: Mode::Synchronous,
@@ -50,7 +40,6 @@ impl Curve {
             // A table would round off the corner.
             Mode::Jump if args.gain && jump::is_step(args) => Curve::from_sensitivity(jump::step_sensitivity(args)),
             Mode::Jump => Curve::from_shape(args, jump::shape(args)),
-            // In gain mode its points give the output speed, not the gain.
             Mode::Lookup => Curve::from_sensitivity(lookup::sensitivity(args)),
         }
     }
@@ -59,7 +48,6 @@ impl Curve {
         Curve(Box::new(sensitivity))
     }
 
-    /// From a curve's formula: the sensitivity, or in gain mode the gain.
     fn from_shape(args: &AccelArgs, shape: impl Fn(f64) -> f64 + Send + Sync + 'static) -> Self {
         if args.gain {
             let table = GainTable::new(shape);

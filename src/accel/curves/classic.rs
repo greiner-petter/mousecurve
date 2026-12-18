@@ -1,10 +1,7 @@
 use crate::accel::{AccelArgs, CapMode};
 
-/// Rises as a power of the speed past the offset. A cap below 1 turns the
-/// curve downward.
 pub fn shape(args: &AccelArgs) -> impl Fn(f64) -> f64 + Send + Sync + use<> {
     let (offset, power, gain, cap) = (args.input_offset, args.exponent_classic, args.gain, args.cap);
-    // How far the sensitivity (or gain) rises above 1.
     let rise = move |acceleration: f64, x: f64| {
         let past = x - offset;
         if past <= 0.0 {
@@ -17,7 +14,6 @@ pub fn shape(args: &AccelArgs) -> impl Fn(f64) -> f64 + Send + Sync + use<> {
     };
     let (target, sign) = ((cap.y - 1.0).abs(), (cap.y - 1.0).signum());
     let (acceleration, limit, sign) = match args.cap_mode {
-        // Steep enough to pass through the cap point.
         CapMode::InputOutput => {
             let past = cap.x - offset;
             let acceleration = if gain {

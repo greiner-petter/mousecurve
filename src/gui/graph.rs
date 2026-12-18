@@ -1,5 +1,3 @@
-//! The curve, with a dot that follows the mouse while it moves.
-
 use crate::accel::{Axis, CurvePoint, Profile, sample_curve};
 use crate::config::Config;
 use gtk::cairo::Context;
@@ -17,7 +15,6 @@ pub enum View {
 }
 
 impl View {
-    /// Each view with its name and what it shows.
     const ALL: [(View, &str, &str); 3] = [
         (View::Sensitivity, "Sensitivity", "How much each movement is multiplied"),
         (View::Velocity, "Output Speed", "How fast the pointer moves for a given hand speed"),
@@ -43,25 +40,17 @@ const MARGIN_LEFT: f64 = 40.0;
 const MARGIN_BOTTOM: f64 = 44.0;
 const MARGIN_TOP: f64 = 8.0;
 const MARGIN_RIGHT: f64 = 18.0;
-/// With separate curves, neither is the accent color, which also marks the
-/// selected controls: horizontal is teal and vertical orange, a pair that
-/// stays apart for colorblind eyes too.
+/// Teal and orange stay apart for colorblind eyes.
 const HORIZONTAL_COLOR: (f64, f64, f64) = (0.0, 0.659, 0.533);
 const VERTICAL_COLOR: (f64, f64, f64) = (0.906, 0.4, 0.141);
 const SIDE_BY_SIDE_HEIGHT: i32 = 220;
-/// Height over width of the plot when it sits above the controls.
 const STACKED_ASPECT: f64 = 0.8;
-/// How quickly the dot catches up with the mouse. Samples arrive about every
-/// 16 ms and each one is a single noisy report, so the dot glides toward
-/// them rather than jumping.
 const DOT_FOLLOW: Duration = Duration::from_millis(30);
-/// How long the dot stays after the mouse stops, then how long it fades.
 const DOT_LINGER: Duration = Duration::from_millis(700);
 const DOT_FADE: Duration = Duration::from_millis(400);
 const ZOOM_STEP: f64 = 1.15;
 const MIN_SPAN: f64 = 0.01;
 
-/// The part of the plane the plot shows.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Viewport {
     x0: f64,
@@ -71,7 +60,6 @@ struct Viewport {
 }
 
 impl Viewport {
-    /// Scales the viewport by `factor` around the point (`x`, `y`).
     fn zoomed(self, factor: f64, x: f64, y: f64) -> Self {
         let scale = |low: f64, high: f64, at: f64| {
             let span = ((high - low) * factor).max(MIN_SPAN);
@@ -83,7 +71,6 @@ impl Viewport {
         Self { x0, x1, y0, y1 }
     }
 
-    /// Moves the viewport, never past zero on either axis.
     fn panned(self, dx: f64, dy: f64) -> Self {
         let dx = dx.max(-self.x0);
         let dy = dy.max(-self.y0);
@@ -104,12 +91,10 @@ pub struct Graph {
     reset_zoom: gtk::Button,
     value: gtk::Label,
     detail: gtk::Label,
-    /// The input speed under the pointer while dragging.
     reading: Cell<Option<f64>>,
     config: Rc<RefCell<Config>>,
     view: Cell<View>,
     speed_range: Cell<f64>,
-    /// Set once the user zooms or pans; until then the plot fits itself.
     manual: Cell<Option<Viewport>>,
     drag_start: Cell<Option<Viewport>>,
     pointer: Cell<(f64, f64)>,
@@ -153,7 +138,6 @@ impl Plot {
         )
     }
 
-    /// Data units per pixel on each axis.
     fn units_per_pixel(&self) -> (f64, f64) {
         let v = self.viewport;
         ((v.x1 - v.x0) / self.width, (v.y1 - v.y0) / self.height)
@@ -168,7 +152,6 @@ fn nice_ceiling(value: f64) -> f64 {
     [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|step| step * magnitude).find(|c| *c >= value).unwrap_or(value)
 }
 
-/// A round step that splits `span` into about five parts.
 fn tick_step(span: f64) -> f64 {
     nice_ceiling(span / 5.0)
 }
@@ -189,7 +172,6 @@ fn rgb(color: &gtk::gdk::RGBA) -> (f64, f64, f64) {
     (f64::from(color.red()), f64::from(color.green()), f64::from(color.blue()))
 }
 
-/// A curve's color: the accent when it is the only one.
 fn curve_color(axis: Axis, separate: bool, accent: (f64, f64, f64)) -> (f64, f64, f64) {
     match (separate, axis) {
         (false, _) => accent,
@@ -199,14 +181,11 @@ fn curve_color(axis: Axis, separate: bool, accent: (f64, f64, f64)) -> (f64, f64
 }
 
 impl Graph {
-    /// The curve, out of the shared settings.
     fn profile(&self) -> std::cell::Ref<'_, Profile> {
         std::cell::Ref::map(self.config.borrow(), |config| &config.curve)
     }
 
     pub fn new(config: Rc<RefCell<Config>>) -> Rc<Self> {
-        // The area carries the accent style class so its color is the
-        // accent color; the grid takes the plain text color from its parent.
         let area = gtk::DrawingArea::builder().content_height(SIDE_BY_SIDE_HEIGHT).hexpand(true).vexpand(true).build();
         area.add_css_class("accent");
         let switcher = gtk::Box::builder().css_classes(["segmented"]).valign(gtk::Align::Center).build();
@@ -217,9 +196,6 @@ impl Graph {
             .valign(gtk::Align::Center)
             .visible(false)
             .build();
-        // Beside the view switcher: the view's name, or the curves' values
-        // where the mouse is or the pointer reads. Below: how to use the
-        // graph, or the speed the values are at.
         let value = gtk::Label::builder()
             .xalign(0.0)
             .hexpand(true)
@@ -234,8 +210,6 @@ impl Graph {
             .margin_bottom(4)
             .css_classes(["caption", "dim-label", "numeric"])
             .build();
-        // The same insets as the rows beside it: 10px from the top, 12px
-        // from the sides.
         let header = gtk::Box::builder().spacing(10).margin_top(10).margin_start(12).margin_end(12).build();
         let controls = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
         controls.append(&reset_zoom);
@@ -299,8 +273,6 @@ impl Graph {
         graph.connect_navigation();
         graph.update_readout();
 
-        // Stacked, the plot's height follows its width so it stays close to
-        // square instead of getting squeezed.
         graph.area.connect_resize(weak!(&graph, |graph, area, width, _| {
             let wanted =
                 if graph.stacked.get() { (f64::from(width) * STACKED_ASPECT) as i32 } else { SIDE_BY_SIDE_HEIGHT };
@@ -315,7 +287,6 @@ impl Graph {
         graph
     }
 
-    /// Scroll to zoom around the pointer, drag to read, right-drag to pan, double-click to fit.
     fn connect_navigation(self: &Rc<Self>) {
         let motion = gtk::EventControllerMotion::new();
         motion.connect_motion(weak!(self, |graph, _, x, y| {
@@ -323,7 +294,6 @@ impl Graph {
         }));
         self.area.add_controller(motion);
 
-        // Dragging reads the curves under the pointer.
         let read = gtk::GestureDrag::new();
         read.connect_drag_begin(weak!(self, |graph, _, x, _| {
             graph.read_at(Some(x));
@@ -353,7 +323,6 @@ impl Graph {
         });
         self.area.add_controller(scroll);
 
-        // Right-dragging pans.
         let drag = gtk::GestureDrag::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
         drag.connect_drag_begin(weak!(self, |graph, _, _, _| {
             graph.drag_start.set(Some(graph.plot().viewport));
@@ -388,10 +357,8 @@ impl Graph {
         &self.root
     }
 
-    /// Whether the graph sits above the controls rather than beside them.
     pub fn set_stacked(&self, stacked: bool) {
         self.stacked.set(stacked);
-        // Stacked, it sits in the controls' column, which has the margins.
         let margin = if stacked { 0 } else { 12 };
         self.root.set_margin_top(margin);
         self.root.set_margin_bottom(margin);
@@ -409,7 +376,6 @@ impl Graph {
         self.update_readout();
     }
 
-    /// Reads the curves at the pointer's x position, or stops with `None`.
     fn read_at(&self, x: Option<f64>) {
         let plot = self.plot();
         let speed = x.map(|x| plot.value_at(x.clamp(plot.left, plot.left + plot.width), plot.top).0);
@@ -417,9 +383,6 @@ impl Graph {
         self.redraw();
     }
 
-    /// The speed the readout and the markers describe: the pointer's while
-    /// dragging, else the mouse's while it moves, with whether it is the
-    /// mouse's.
     fn probe(&self) -> Option<(bool, f64)> {
         if let Some(speed) = self.reading.get() {
             return Some((false, speed));
@@ -440,8 +403,6 @@ impl Graph {
             View::Velocity => format!("{value:.1} counts/ms"),
             View::Gain => format!("{value:.2}"),
         };
-        // One value per curve. Split, each gets a dot in its curve's color;
-        // the numbers stay in the text color so they read well.
         let axes = profile.curve_axes();
         let values: Vec<String> = axes
             .iter()
@@ -473,7 +434,6 @@ impl Graph {
         self.redraw();
     }
 
-    /// Goes back to fitting the plot to the curve.
     fn fit(&self) {
         self.manual.set(None);
         self.speed_range.set(DEFAULT_SPEED_RANGE);
@@ -485,8 +445,6 @@ impl Graph {
         Plot::new(f64::from(self.area.width()), f64::from(self.area.height()), self.viewport())
     }
 
-    /// What the plot shows: the user's zoom, or the curve from zero to a
-    /// little past the fastest recent speed.
     fn viewport(&self) -> Viewport {
         if let Some(manual) = self.manual.get() {
             return manual;
@@ -525,8 +483,6 @@ impl Graph {
         }
     }
 
-    /// Moves the dot a little closer to the latest speed on every frame the
-    /// display draws, and fades it out once the mouse rests.
     fn animate(self: &Rc<Self>) {
         let weak = Rc::downgrade(self);
         self.area.add_tick_callback(move |_, clock| {
@@ -571,15 +527,13 @@ impl Graph {
         let foreground = rgb(&area.parent().map_or_else(|| area.color(), |parent| parent.color()));
         let accent = rgb(&area.color());
         let separate = profile.curve_axes().len() > 1;
-        // The card is a light tint over the window: near this gray in the
-        // dark style and white in the light one.
+        // The card's color in the dark and the light style.
         let surface = if adw::StyleManager::default().is_dark() { (0.21, 0.21, 0.21) } else { (1.0, 1.0, 1.0) };
         self.draw_grid(area, cr, &plot, foreground);
 
         cr.save().ok();
         cr.rectangle(plot.left, plot.top, plot.width, plot.height);
         cr.clip();
-        // 1× is where the curve neither speeds up nor slows down the pointer.
         if view != View::Velocity && viewport.y0 < 1.0 && viewport.y1 > 1.0 {
             let (_, y) = plot.point(0.0, 1.0);
             cr.set_source_rgba(foreground.0, foreground.1, foreground.2, 0.35);
@@ -608,7 +562,6 @@ impl Graph {
                 }
             };
             {
-                // A soft fill under the curve, fading toward the bottom.
                 trace(cr);
                 let bottom = plot.top + plot.height;
                 cr.line_to(points[points.len() - 1].0, bottom);
@@ -635,7 +588,6 @@ impl Graph {
                 .filter_map(|&axis| Some((axis, view.value(sample_curve(&profile, axis, [speed]).first()?))))
                 .filter(|(_, value)| value.is_finite())
                 .collect();
-            // A guide from the axis up to the highest point being read.
             if let Some(top) = points.iter().map(|(_, value)| *value).reduce(f64::max) {
                 let (x, y) = plot.point(speed, top);
                 cr.set_source_rgba(foreground.0, foreground.1, foreground.2, 0.4 * opacity);
@@ -649,7 +601,6 @@ impl Graph {
             for (axis, value) in points {
                 let (r, g, b) = curve_color(axis, separate, accent);
                 let (x, y) = plot.point(speed, value);
-                // A ring in the card's color sets the dot off from the line.
                 let (sr, sg, sb) = surface;
                 cr.set_source_rgba(sr, sg, sb, opacity);
                 cr.arc(x, y, 7.5, 0.0, std::f64::consts::TAU);
@@ -662,7 +613,6 @@ impl Graph {
         cr.restore().ok();
     }
 
-    /// Writes `text` in the widget's own font, at a smaller size.
     fn label(area: &gtk::DrawingArea, text: &str) -> gtk::pango::Layout {
         let layout = area.create_pango_layout(Some(text));
         let attributes = gtk::pango::AttrList::new();
@@ -712,11 +662,9 @@ impl Graph {
         }
     }
 
-    /// Names the two curves when the vertical one is set separately.
     fn draw_legend(&self, area: &gtk::DrawingArea, cr: &Context, plot: &Plot, (r, g, b): (f64, f64, f64)) {
         let entries = [("Horizontal", HORIZONTAL_COLOR), ("Vertical", VERTICAL_COLOR)];
         let layouts: Vec<_> = entries.iter().map(|(name, _)| Self::label(area, name)).collect();
-        // In the top right corner, where curves rarely are.
         let total: f64 = layouts.iter().map(|layout| 12.0 + f64::from(layout.pixel_size().0) + 14.0).sum();
         let mut x = plot.left + plot.width - total + 4.0;
         let y = plot.top + 8.0;

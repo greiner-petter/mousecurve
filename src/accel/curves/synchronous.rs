@@ -2,8 +2,6 @@ use crate::accel::AccelArgs;
 
 const SHARPNESS_FOR_LINEAR_CLAMP: f64 = 16.0;
 
-/// Below the sync speed down toward 1/motivity, above it up toward motivity,
-/// symmetric in log space. Gamma sets how fast, smooth how softly it levels off.
 pub fn shape(args: &AccelArgs) -> impl Fn(f64) -> f64 + Send + Sync + use<> {
     let (sync_speed, log_sync_speed) = (args.sync_speed, args.sync_speed.ln());
     let (minimum, maximum, log_motivity) = (1.0 / args.motivity, args.motivity, args.motivity.ln());

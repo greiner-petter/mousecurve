@@ -1,6 +1,3 @@
-//! Desktops accelerate the pointer too. Stacked on top of a curve that
-//! makes the curve hard to predict, so the window offers to turn it off.
-
 use gtk::gio;
 use gtk::prelude::*;
 
@@ -31,7 +28,6 @@ impl Desktop {
         }
     }
 
-    /// Whether the desktop accelerates the mouse as well.
     pub fn accelerates(self) -> bool {
         match self {
             Desktop::Gnome => gnome_settings().is_some_and(|settings| settings.string(GNOME_PROFILE_KEY) != FLAT),

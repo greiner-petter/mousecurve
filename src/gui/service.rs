@@ -1,6 +1,3 @@
-//! The engine's systemd user service. The package enables it for every
-//! user; turning it off for one user masks it, which overrides that default.
-
 use std::process::{Command, Stdio};
 
 const UNIT: &str = "mousecurve.service";

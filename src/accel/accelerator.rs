@@ -1,13 +1,9 @@
-//! Turns one report's motion into accelerated motion.
-
 use crate::accel::smoothing::Smoothing;
 use crate::accel::{Curve, NORMALIZED_DPI, Profile, Vec2};
 use std::f64::consts::{FRAC_2_PI, FRAC_PI_2};
 
-/// From this p on, the Lp norm is taken as the larger of the two axes.
 const MAX_LP_NORM: f64 = 16.0;
 
-/// The Lp norm of a velocity whose components are not negative.
 fn norm(velocity: Vec2, p: f64) -> f64 {
     if p <= 0.0 || p >= MAX_LP_NORM {
         velocity.max_element()
@@ -22,7 +18,6 @@ fn norm(velocity: Vec2, p: f64) -> f64 {
 pub struct Accelerator {
     profile: Profile,
     rotation: Vec2,
-    /// The horizontal and vertical curve; with a whole speed only the first.
     curves: [Curve; 2],
     smoothing: [Smoothing; 2],
 }
@@ -37,18 +32,14 @@ impl Accelerator {
         }
     }
 
-    /// Accelerates `input` counts. `dpi_factor` turns counts into counts at
-    /// [`NORMALIZED_DPI`], and `time` is the milliseconds the motion took.
     pub fn apply(&mut self, input: Vec2, dpi_factor: f64, time: f64) -> Vec2 {
         if input == Vec2::ZERO {
             return input;
         }
         let p = &self.profile;
-        // Turns counts into speed: normalized counts per millisecond.
         let speed_factor = dpi_factor / time;
         let mut input = self.rotation.rotate(input);
 
-        // Angle from the horizontal, 0 to π/2.
         let mut angle = input.y.abs().atan2(input.x.abs());
         let snap = p.snap_degrees.to_radians();
         if angle > FRAC_PI_2 - snap {
@@ -67,8 +58,6 @@ impl Accelerator {
         if p.speed.whole {
             let smoothing = &mut self.smoothing[0];
             let speed = smoothing.input(norm(velocity, p.speed.lp_norm), time);
-            // Between the range weights by direction: x when horizontal, y
-            // when vertical.
             let weight = p.range_weights.x + FRAC_2_PI * angle * (p.range_weights.y - p.range_weights.x);
             input *= smoothing.scale(self.curves[0].weighted_sensitivity(speed, weight), time);
             let length = input.length();

@@ -1,7 +1,3 @@
-//! The window. It edits files; the engine follows them.
-
-/// A signal handler that runs `body` with `owner` while it is still alive,
-/// without keeping it alive.
 macro_rules! weak {
     ($owner:expr, |$this:ident $(, $arg:pat_param)*| $body:block) => {{
         let weak = std::rc::Rc::downgrade($owner);
@@ -32,13 +28,8 @@ use std::process::{Child, Command};
 use std::rc::Rc;
 use window::Window;
 
-/// A development build, as `cargo run` makes, brings its own engine: it takes
-/// the mice from the installed one while the window is open and hands them
-/// back when it closes, so testing a change needs no install or restart.
 pub const DEVELOPMENT: bool = cfg!(debug_assertions);
 
-/// A separate id, so a development build opens next to the installed one
-/// instead of raising it.
 pub const APPLICATION_ID: &str =
     if DEVELOPMENT { "net.greinerpetter.mousecurve.Devel" } else { "net.greinerpetter.mousecurve" };
 
@@ -76,8 +67,6 @@ fn open_window(application: &adw::Application) -> Option<Rc<Window>> {
     }
 }
 
-/// Runs this very binary's engine next to the window. It also stops if the
-/// window crashes, and the installed engine then takes the mice back.
 fn start_own_engine() -> Option<Child> {
     let mut command = Command::new(std::env::current_exe().ok()?);
     command.arg("engine");

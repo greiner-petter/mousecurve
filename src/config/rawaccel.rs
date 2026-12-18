@@ -1,12 +1,8 @@
-//! Imports the settings.json of Raw Accel, the Windows tool whose curves
-//! mousecurve reproduces. Missing fields keep mousecurve's defaults.
-
 use super::MouseSettings;
 use crate::accel::{AccelArgs, CapMode, DeviceTiming, Mode, Profile, SpeedArgs, Vec2};
 use anyhow::{Context, bail};
 use serde_json::Value;
 
-/// Reads the number at `key`, or keeps `default`.
 fn number(value: &Value, key: &str, default: f64) -> f64 {
     value.get(key).and_then(Value::as_f64).unwrap_or(default)
 }
@@ -20,7 +16,6 @@ fn vector(value: &Value, key: &str, default: Vec2) -> Vec2 {
     Vec2::new(number(value, "x", default.x), number(value, "y", default.y))
 }
 
-/// Reads the text at `key` as one of `choices`.
 fn choice<T: Copy>(value: &Value, key: &str, default: T, choices: &[(&str, T)]) -> anyhow::Result<T> {
     let Some(name) = value.get(key).and_then(Value::as_str) else { return Ok(default) };
     match choices.iter().find(|(choice, _)| *choice == name) {
@@ -111,7 +106,7 @@ fn profile(raw: &Value) -> anyhow::Result<Profile> {
     })
 }
 
-/// A device id like `HID\VID_046D&PID_C539&MI_01` as vendor and product.
+/// From a device id like `HID\VID_046D&PID_C539&MI_01`.
 fn vendor_and_product(id: &str) -> Option<(u16, u16)> {
     let id = id.to_ascii_uppercase();
     let hex_after = |key: &str| {
@@ -140,10 +135,8 @@ fn mouse(raw: &Value) -> Option<MouseSettings> {
     Some(MouseSettings { name: String::new(), vendor, product, enabled: !flag(config, "disable", false), timing })
 }
 
-/// What a Raw Accel settings file holds, in mousecurve's terms.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Imported {
-    /// Each curve with its name.
     pub profiles: Vec<(String, Profile)>,
     pub mice: Vec<MouseSettings>,
 }

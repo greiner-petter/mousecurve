@@ -1,5 +1,3 @@
-//! Listens to the engine. Reconnects on its own when the engine restarts.
-
 use crate::ipc::{self, Message};
 use gtk::gio;
 use gtk::glib;
@@ -8,8 +6,6 @@ use std::time::Duration;
 
 const RETRY: Duration = Duration::from_millis(500);
 
-/// Calls `on_message` with every message from the engine, and with `None`
-/// whenever the engine can not be reached.
 pub fn follow(on_message: impl Fn(Option<Message>) + 'static) {
     glib::spawn_future_local(async move {
         loop {

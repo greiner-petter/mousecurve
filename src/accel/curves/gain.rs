@@ -1,16 +1,7 @@
-//! Gain mode: the settings shape the gain, the slope of output speed over
-//! input speed, instead of the sensitivity. The sensitivity is then the
-//! output speed (the integral of the gain) over the input speed.
-
-/// The table's speeds run from 2^START to 2^STOP counts per millisecond,
-/// STEPS of them per doubling.
 const START: f64 = -16.0;
 const STOP: f64 = 12.0;
 const STEPS: f64 = 16.0;
 
-/// The output speed at evenly spaced (per doubling) input speeds, worked out
-/// once. Between them cubic Hermite interpolation uses the exact gain as the
-/// slope, so the gain stays continuous.
 #[derive(Debug)]
 pub struct GainTable {
     speeds: Vec<f64>,
@@ -28,7 +19,6 @@ impl GainTable {
         let outputs = speeds
             .iter()
             .map(|&x| {
-                // Simpson's rule over each interval.
                 let middle = (previous + x) / 2.0;
                 output += (x - previous) / 6.0 * (gain(previous) + 4.0 * gain(middle) + gain(x));
                 previous = x;

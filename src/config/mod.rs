@@ -1,7 +1,3 @@
-//! The one file the window writes and the engine follows:
-//! `~/.config/mousecurve/config.toml`, with the curve and the settings of
-//! each mouse.
-
 pub mod rawaccel;
 
 use crate::accel::{DeviceTiming, Profile, validate_profile, validate_timing};
@@ -16,7 +12,6 @@ const MAX_FILE_BYTES: u64 = 1 << 20;
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Config {
-    /// Applies to every mouse.
     pub curve: Profile,
     #[serde(rename = "mouse", skip_serializing_if = "Vec::is_empty")]
     pub mice: Vec<MouseSettings>,
@@ -32,7 +27,6 @@ pub struct MouseIdentity {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MouseSettings {
-    /// The mouse's name. Empty matches any mouse with this vendor and product.
     pub name: String,
     pub vendor: u16,
     pub product: u16,
@@ -67,7 +61,6 @@ fn absolute_variable(name: &str) -> Option<PathBuf> {
     std::env::var_os(name).map(PathBuf::from).filter(|path| path.is_absolute())
 }
 
-/// Where the file lives.
 pub fn path() -> anyhow::Result<PathBuf> {
     let config = absolute_variable("XDG_CONFIG_HOME")
         .or_else(|| absolute_variable("HOME").map(|home| home.join(".config")))
@@ -75,7 +68,6 @@ pub fn path() -> anyhow::Result<PathBuf> {
     Ok(config.join("mousecurve").join("config.toml"))
 }
 
-/// The curve's problems, in one line.
 pub fn check_curve(curve: &Profile) -> anyhow::Result<()> {
     validate_profile(curve).map_err(anyhow::Error::msg)
 }
@@ -94,7 +86,6 @@ impl Config {
         toml::to_string(self).unwrap_or_default()
     }
 
-    /// Reads the file, or the defaults when there is none yet.
     pub fn load(path: &Path) -> anyhow::Result<Self> {
         match read_small(path).with_context(|| format!("reading {}", path.display()))? {
             Some(text) => Self::parse(&text).with_context(|| format!("{} has a problem", path.display())),
@@ -111,7 +102,6 @@ impl Config {
         self.mice.iter().find(|mouse| mouse.matches(identity))
     }
 
-    /// The settings for `identity`, added with defaults if it has none yet.
     pub fn mouse_mut(&mut self, identity: &MouseIdentity) -> &mut MouseSettings {
         let index = match self.mice.iter().position(|mouse| mouse.matches(identity)) {
             Some(index) => index,
@@ -123,8 +113,6 @@ impl Config {
         &mut self.mice[index]
     }
 
-    /// Takes the curve from a Raw Accel settings file, and its settings for
-    /// mice that have none yet. Returns the name of the curve.
     pub fn import_rawaccel(&mut self, json: &str) -> anyhow::Result<String> {
         let imported = rawaccel::import(json)?;
         let (name, curve) = imported.profiles.into_iter().next().context("the file has no curve in it")?;
@@ -151,7 +139,6 @@ fn read_small(path: &Path) -> io::Result<Option<String>> {
     }
 }
 
-/// Replaces the file in one step, so the engine never reads half of it.
 fn write_atomic(path: &Path, text: &str) -> anyhow::Result<()> {
     let write = || -> io::Result<()> {
         if let Some(directory) = path.parent() {

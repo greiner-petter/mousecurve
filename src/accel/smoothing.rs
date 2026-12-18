@@ -1,30 +1,18 @@
-//! Smoothing over time, as Raw Accel does it.
-//!
-//! Each filter runs two exponential moving averages, a slow "window" and a
-//! faster "cutoff", and reports the smaller. A rising value is followed
-//! slowly, so a jolt is smoothed away, while a falling value is followed
-//! quickly, so the cursor stops when the hand does.
-
 use crate::accel::SpeedArgs;
 
-/// Half-lives (ms) of the trend the linear filters follow.
 const INPUT_TREND_HALFLIFE: f64 = 1.25;
 const OUTPUT_TREND_HALFLIFE: f64 = 0.7;
 const TREND_DAMPENING: f64 = 0.75;
 
-/// The per-millisecond decay of the window and the cutoff average for a
-/// half-life in milliseconds.
 fn coefficients(halflife: f64) -> (f64, f64) {
     let window = 0.5f64.powf(halflife.recip());
     (window, 1.0 - (1.0 - window).sqrt())
 }
 
-/// How far an average moves toward a new value after `time` ms.
 fn step(coefficient: f64, time: f64) -> f64 {
     1.0 - coefficient.powf(time)
 }
 
-/// Exponential moving averages of a value.
 #[derive(Debug)]
 struct SimpleEma {
     window_coefficient: f64,
@@ -46,8 +34,6 @@ impl SimpleEma {
     }
 }
 
-/// An average that also follows the value's trend, so it lags less behind a
-/// steadily changing value.
 #[derive(Debug)]
 struct TrendingAverage {
     coefficient: f64,
@@ -68,7 +54,6 @@ impl TrendingAverage {
     }
 }
 
-/// Exponential moving averages of a value that follow its trend.
 #[derive(Debug)]
 struct LinearEma {
     window: TrendingAverage,
@@ -91,9 +76,6 @@ impl LinearEma {
     }
 }
 
-/// The smoothing of one axis: of the speed going into the curve, of the
-/// sensitivity coming out, and of the final output speed. A half-life of 0
-/// turns that filter off.
 #[derive(Debug)]
 pub struct Smoothing {
     input: Option<LinearEma>,

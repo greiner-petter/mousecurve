@@ -1,22 +1,9 @@
-//! The rows the controls are made of: a slider with an editable value, a
-//! switch and a choice. Each shows a low-key (i) next to its title and, once
-//! changed, a button that puts the default back.
-
 use super::info::Info;
 use adw::prelude::*;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-/// Styles for the pieces the stock widgets don't cover. Colors come from the
-/// theme, except for the two curve colors the graph uses too.
-///
-/// One rhythm runs through every row: small controls are 30px tall (value
-/// boxes, reset buttons, pickers, the segmented switches), and the space
-/// between a card's edge and what is in it, and between the parts of a row,
-/// is always 10px.
 const CSS: &str = "
-/* A pill of options, the selected one raised: the view switcher and the
-   horizontal / vertical switch. */
 .segmented { background-color: alpha(currentColor, 0.08); border-radius: 9px; padding: 3px; }
 .segmented > button { background: none; box-shadow: none; border: none; min-height: 30px;
                       padding: 0 12px; border-radius: 6px; font-weight: 700; }
@@ -25,7 +12,6 @@ const CSS: &str = "
 .segmented > button:disabled { background: none; }
 .segmented > button.link-toggle { padding: 0 10px; }
 
-/* The (i) is no bigger than its icon, so it sits right after its title. */
 .info-button, .info-button > button { min-width: 18px; min-height: 18px; padding: 0; margin: 0; }
 .info-button { opacity: 0.5; }
 .info-button:hover { opacity: 0.9; }
@@ -37,11 +23,9 @@ const CSS: &str = "
                font-feature-settings: \"tnum\"; }
 .value-entry:not(:focus-within) { background-color: alpha(currentColor, 0.07); box-shadow: none; }
 .text-entry { font-weight: normal; }
-/* Rows set their own spacing with margins. */
 .control-row { padding: 0; min-height: 0; }
 .row-title { font-size: 1.07em; }
-/* The knob hangs 4px below the scale; the margin makes room for it, so the
-   track is exactly as tall as the knob and the row's margins are exact. */
+/* The knob hangs 4px below the scale. */
 .slider-row scale.horizontal { padding: 0 9px; margin: 0 0 4px 0; }
 .slider-row scale > trough { min-height: 4px; }
 .slider-row scale > trough > slider { min-width: 18px; min-height: 18px; margin: -7px; }
@@ -93,15 +77,12 @@ pub fn install_css() {
     }
 }
 
-/// How a number is shown and how its slider moves.
 #[derive(Clone, Copy)]
 pub struct Spec {
     pub title: &'static str,
     pub info: &'static str,
-    /// What the slider covers. Typing can go further, up to `limits`.
     pub range: (f64, f64),
     pub limits: (f64, f64),
-    /// Slider steps grow with the value, for values that span magnitudes.
     pub log: bool,
     pub digits: usize,
     pub unit: &'static str,
@@ -136,7 +117,6 @@ impl Spec {
         (value * factor).round() / factor
     }
 
-    /// Where `value` sits along the slider, from 0 to 1.
     fn position(&self, value: f64) -> f64 {
         let (low, high) = self.range;
         let position = if self.log {
@@ -160,19 +140,12 @@ impl Spec {
 
 const SLIDER_STEPS: f64 = 1000.0;
 
-/// The height of every small control, so all rows line up. The CSS above
-/// uses the same number.
+/// Matches the 30px in the CSS above.
 const CONTROL_HEIGHT: i32 = 30;
-/// The space between a card's edge and its contents, and between the parts
-/// of a row.
 pub const GAP: i32 = 10;
 
-/// The title line every row shares: the title, the (i), and at the end the
-/// reset button followed by `control`.
 fn title_line(title: &str, info: &str, reset: &gtk::Button, control: &impl IsA<gtk::Widget>) -> gtk::Box {
     let line = gtk::Box::builder().spacing(6).height_request(CONTROL_HEIGHT).build();
-    // Centered in the line: even space from the card's edge above and from
-    // the slider below.
     let name = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
     name.append(&gtk::Label::builder().label(title).xalign(0.0).css_classes(["row-title"]).build());
     if !info.is_empty() {
@@ -207,7 +180,6 @@ fn plain_row(child: &impl IsA<gtk::Widget>) -> gtk::ListBoxRow {
         .build()
 }
 
-/// A one-line row: 10px above and below the 30px line.
 fn line_row(line: &gtk::Box) -> gtk::ListBoxRow {
     line.set_margin_top(GAP);
     line.set_margin_bottom(GAP);
@@ -218,8 +190,6 @@ fn line_row(line: &gtk::Box) -> gtk::ListBoxRow {
 
 type Handler<T> = RefCell<Option<Box<dyn Fn(T)>>>;
 
-/// Scrolling over a slider scrolls the page instead of moving the slider, so
-/// values never change by accident while scrolling through the controls.
 fn scroll_to_page() -> gtk::EventControllerScroll {
     let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
     scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -230,7 +200,7 @@ fn scroll_to_page() -> gtk::EventControllerScroll {
         };
         let adjustment = page.downcast_ref::<gtk::ScrolledWindow>().map(|page| page.vadjustment());
         if let Some(adjustment) = adjustment {
-            // A wheel click moves as far as GTK's own scrolling does.
+            // GTK's own wheel step.
             let step = match controller.unit() {
                 gtk::gdk::ScrollUnit::Wheel => adjustment.page_size().powf(2.0 / 3.0),
                 _ => 1.0,
@@ -242,8 +212,6 @@ fn scroll_to_page() -> gtk::EventControllerScroll {
     scroll
 }
 
-/// A number with a slider under its title and the exact value at the end,
-/// which can be typed over.
 pub struct SliderRow {
     pub row: gtk::ListBoxRow,
     pub spec: Spec,
@@ -272,8 +240,6 @@ impl SliderRow {
         let reset = reset_button();
         let track = gtk::Box::builder().build();
         track.append(&scale);
-        // 10px from the card's edge to the value, from the value to the
-        // knob, and from the knob to the card's edge.
         let column = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(GAP)
@@ -353,7 +319,6 @@ impl SliderRow {
 
     fn show_text(&self, value: f64) {
         let text = self.spec.format(value);
-        // As wide as the value, so it never gets cut off.
         let width = text.chars().count().max(4) as i32;
         self.entry.set_width_chars(width);
         self.entry.set_max_width_chars(width);
@@ -369,13 +334,11 @@ impl SliderRow {
         self.show_text(value);
     }
 
-    /// Shows `value` without reporting it as a change.
     pub fn set_value(&self, value: f64) {
         self.value.set(value);
         self.show(value);
     }
 
-    /// Leaves only the value to type, for numbers a slider doesn't suit.
     pub fn hide_slider(&self) {
         self.track.set_visible(false);
     }
@@ -393,13 +356,11 @@ impl SliderRow {
     }
 }
 
-/// An on/off setting.
 pub struct SwitchRow {
     pub row: gtk::ListBoxRow,
     switch: gtk::Switch,
     reset: gtk::Button,
     default: bool,
-    /// Whether the row offers to put the default back once changed.
     resettable: Cell<bool>,
     quiet: Cell<bool>,
     changed: Handler<bool>,
@@ -440,7 +401,6 @@ impl SwitchRow {
         self.reset.set_visible(self.resettable.get() && active != self.default);
     }
 
-    /// For settings that have no default to go back to.
     pub fn set_resettable(&self, resettable: bool) {
         self.resettable.set(resettable);
         self.reset.set_visible(resettable && self.switch.is_active() != self.default);
@@ -451,13 +411,9 @@ impl SwitchRow {
     }
 }
 
-/// Text typed over the row's full width, under its title. It is taken on
-/// Enter or when the focus leaves it.
 pub struct TextRow {
     pub row: gtk::ListBoxRow,
     entry: gtk::Entry,
-    /// The text as last shown or taken, so leaving the box unchanged does
-    /// nothing.
     last: RefCell<String>,
     applied: Handler<String>,
 }
@@ -507,7 +463,6 @@ impl TextRow {
         }
     }
 
-    /// Shows `text` without reporting it.
     pub fn set_text(&self, text: &str) {
         *self.last.borrow_mut() = text.to_owned();
         self.entry.set_text(text);
@@ -527,7 +482,6 @@ impl TextRow {
     }
 }
 
-/// One of a few named options.
 pub struct ChoiceRow {
     pub row: gtk::ListBoxRow,
     dropdown: gtk::DropDown,
@@ -578,13 +532,10 @@ impl ChoiceRow {
     }
 }
 
-/// A rounded list for rows, as in GNOME's settings.
 pub fn boxed_list() -> gtk::ListBox {
     gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build()
 }
 
-/// A row that names something with a line under it, and `suffix` at the
-/// end, as tall as the one-line rows. Returns the line under the name too.
 pub fn header_row(title: &str, subtitle: &str, suffix: &impl IsA<gtk::Widget>) -> (gtk::ListBoxRow, gtk::Label) {
     let text =
         gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).valign(gtk::Align::Center).build();
@@ -599,12 +550,10 @@ pub fn header_row(title: &str, subtitle: &str, suffix: &impl IsA<gtk::Widget>) -
     (row, subtitle)
 }
 
-/// A heading above a list.
 pub fn section_title(text: &str) -> gtk::Label {
     gtk::Label::builder().label(text).xalign(0.0).css_classes(["heading", "section-title"]).build()
 }
 
-/// A row that opens a page: its name, what is set there, and a chevron.
 pub struct NavRow {
     pub row: gtk::ListBoxRow,
     subtitle: gtk::Label,
@@ -620,7 +569,6 @@ impl NavRow {
         Self { row, subtitle }
     }
 
-    /// Says what is set on the page, in the accent color once anything is.
     pub fn set_summary(&self, text: &str, changed: bool) {
         self.subtitle.set_label(text);
         if changed {

@@ -1,16 +1,10 @@
-//! The small (i) button that explains a setting without cluttering its row.
-//! The explanation opens when the pointer rests on it and closes when the
-//! pointer leaves; a click opens it to stay, or closes it.
-
 use gtk::glib;
 use gtk::prelude::*;
 use std::cell::Cell;
 use std::rc::Rc;
 
-/// How long the pointer rests on the (i) before it opens, as for tooltips.
 const HOVER_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
-/// How long closing waits for the pointer to come back.
 const CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
 pub struct Info {
@@ -40,8 +34,6 @@ impl Info {
         let popover = gtk::Popover::builder().child(&label).autohide(false).build();
         popover.set_parent(&button);
         let pinned = Rc::new(Cell::new(false));
-        // Closed with a click: hovering does not open it again until the
-        // pointer has left.
         let dismissed = Rc::new(Cell::new(false));
         let pending: Rc<Cell<Option<glib::SourceId>>> = Rc::default();
         let cancel = {
@@ -102,8 +94,6 @@ impl Info {
                 popover.unparent();
             }
         });
-        // A click closes it if it is open, hovered or not, and otherwise
-        // opens it to stay.
         button.connect_clicked(move |_| {
             cancel();
             let open = !popover.is_visible();

@@ -1,8 +1,5 @@
-//! Settings the math can not work with, as messages for the person.
-
 use crate::accel::{AccelArgs, CapMode, DeviceTiming, Mode, Profile};
 
-/// Collects the message of every check that fails.
 fn failed<'a>(checks: impl IntoIterator<Item = (bool, &'a str)>) -> Vec<&'a str> {
     checks.into_iter().filter(|(failed, _)| *failed).map(|(_, message)| message).collect()
 }
@@ -66,7 +63,6 @@ fn curve_numbers(a: &AccelArgs) -> Vec<f64> {
     numbers.into_iter().chain(a.lookup_points.iter().flatten().copied()).collect()
 }
 
-/// Every problem with the profile, in one line.
 pub fn validate_profile(p: &Profile) -> Result<(), String> {
     let s = &p.speed;
     let numbers = [

@@ -11,11 +11,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-/// Edits reach the disk, and so the engine, this long after the last change.
 const SAVE_DELAY: Duration = Duration::from_millis(250);
-/// Below this width the graph moves above the controls.
 const NARROW_WIDTH_SP: f64 = 800.0;
-/// The controls' column beside the graph.
 const SIDEBAR_WIDTH: i32 = 390;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -39,7 +36,6 @@ pub struct Window {
     banner_action: Cell<BannerAction>,
     path: std::path::PathBuf,
     config: Rc<RefCell<Config>>,
-    /// The file as it is on disk.
     saved: RefCell<Config>,
     pending_save: RefCell<Option<glib::SourceId>>,
     engine: Cell<Engine>,
@@ -120,8 +116,6 @@ impl Window {
         let header = adw::HeaderBar::builder().title_widget(&adw::WindowTitle::new("mousecurve", "")).build();
         header.pack_end(&primary_button);
 
-        // The graph takes the room; the controls keep a fixed-width sidebar
-        // on the same background.
         let editor = self.editor.widget();
         editor.set_width_request(SIDEBAR_WIDTH);
         // Its sliders would otherwise make it grab the extra width.
@@ -132,7 +126,6 @@ impl Window {
         content.append(editor);
         self.toasts.set_child(Some(&content));
 
-        // A filled header bar, set apart from the window below it.
         let toolbar = adw::ToolbarView::builder().top_bar_style(adw::ToolbarStyle::Raised).build();
         toolbar.add_top_bar(&header);
         toolbar.add_top_bar(&self.banner);
@@ -149,8 +142,6 @@ impl Window {
         ));
         narrow.add_setter(editor, "width-request", Some(&(-1i32).to_value()));
         narrow.add_setter(editor, "hexpand", Some(&true.to_value()));
-        // Narrow, the graph moves into the controls' scrolling column, so it
-        // can stay large and still leave the controls room.
         let weak = Rc::downgrade(self);
         let stacked_content = content.clone();
         narrow.connect_apply(move |_| {
@@ -207,8 +198,6 @@ impl Window {
         self.toast(&format!("{error:#}"));
     }
 
-    // Editing and saving
-
     fn profile_edited(self: &Rc<Self>) {
         self.graph.redraw();
         let problem = config::check_curve(&self.config.borrow().curve).err().map(|error| error.to_string());
@@ -229,7 +218,6 @@ impl Window {
         *self.pending_save.borrow_mut() = Some(source);
     }
 
-    /// Writes pending edits right away.
     fn save_now(&self) {
         if let Some(source) = self.pending_save.borrow_mut().take() {
             source.remove();
@@ -237,8 +225,6 @@ impl Window {
         }
     }
 
-    /// Writes the file if it changed, keeping the last good curve while
-    /// the one being edited has a problem.
     fn write(&self) {
         let mut config = self.config.borrow().clone();
         if config::check_curve(&config.curve).is_err() {
@@ -259,7 +245,6 @@ impl Window {
         self.graph.redraw();
     }
 
-    /// Puts every value back to the defaults, with a way back.
     fn reset_profile(self: Rc<Self>) {
         if self.config.borrow().curve == Profile::default() {
             self.toast("Already at the defaults");
@@ -268,7 +253,6 @@ impl Window {
         self.replace_with_undo(Profile::default(), "Reset to the defaults");
     }
 
-    /// Swaps in a new curve and offers to bring the old one back.
     fn replace_with_undo(self: &Rc<Self>, curve: Profile, message: &str) {
         let before = self.config.borrow().curve.clone();
         self.replace_curve(curve);
@@ -279,14 +263,11 @@ impl Window {
         self.toasts.add_toast(toast);
     }
 
-    /// Swaps in a new curve and saves it like an edit.
     fn replace_curve(self: &Rc<Self>, curve: Profile) {
         self.config.borrow_mut().curve = curve;
         self.editor.refresh();
         self.profile_edited();
     }
-
-    // The file changed by someone else, like `mousecurve import-rawaccel`
 
     fn watch_files(self: &Rc<Self>) {
         let Some(directory) = self.path.parent() else { return };
@@ -304,8 +285,6 @@ impl Window {
         }
     }
 
-    /// Takes in changes someone else made, unless an edit is about to be
-    /// written over them.
     fn file_changed(&self) {
         if self.pending_save.borrow().is_some() {
             return;
@@ -317,8 +296,6 @@ impl Window {
             self.show_curve();
         }
     }
-
-    // The engine
 
     fn engine_message(&self, message: Option<Message>) {
         match message {
@@ -382,8 +359,6 @@ impl Window {
         }
     }
 
-    // Menu items
-
     fn show_mice(self: Rc<Self>) {
         let connected = (self.engine.get() == Engine::Running).then(|| self.status.borrow().mice.clone());
         let weak = Rc::downgrade(&self);
@@ -399,8 +374,6 @@ impl Window {
         );
     }
 
-    /// Takes the curve from a Raw Accel settings file, and its settings for
-    /// mice that have none yet.
     async fn import_rawaccel(self: Rc<Self>) {
         let filter = gtk::FileFilter::new();
         filter.set_name(Some("settings.json"));

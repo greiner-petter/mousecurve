@@ -20,10 +20,7 @@ fn twin_name(source_name: &str) -> String {
     name
 }
 
-/// Whether the device at `node` is one of the engine's own virtual mice. They
-/// carry the name prefix and, being uinput devices, live under the virtual
-/// devices in sysfs. (A phys tag would be a cleaner mark, but evdev 0.13
-/// encodes UI_SET_PHYS with the wrong size and the kernel rejects it.)
+/// Not by a phys tag: evdev 0.13 encodes UI_SET_PHYS with the wrong size and the kernel rejects it.
 pub fn is_twin(device: &RawDevice, node: &Path) -> bool {
     let named = device.name().is_some_and(|name| name.starts_with(NAME_PREFIX));
     let virtual_device = node.file_name().is_some_and(|event| {

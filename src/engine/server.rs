@@ -7,26 +7,20 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-/// How long a newly started engine waits for the running one to let go.
 const HANDOVER_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// The socket open windows connect to.
 pub struct Server {
     listener: UnixListener,
     path: PathBuf,
     clients: HashMap<u64, UnixStream>,
 }
 
-/// What a client said.
 pub enum Request {
-    /// Nothing that needs an answer; the client may have gone.
     None,
-    /// A newer engine wants the mice. Hand it the connection to hold.
     StepAside(UnixStream),
 }
 
 impl Server {
-    /// Binds the socket. `Ok(None)` means another engine is running there.
     pub fn bind(path: &Path) -> io::Result<Option<Self>> {
         let listener = match UnixListener::bind(path) {
             Ok(listener) => listener,
@@ -47,8 +41,6 @@ impl Server {
         !self.clients.is_empty()
     }
 
-    /// Takes in waiting clients and greets each with `greeting`. Returns the
-    /// token of each new client, counted on from `next_token`.
     pub fn accept(&mut self, greeting: &Message, next_token: &mut u64) -> Vec<u64> {
         let line = greeting.to_line();
         let mut accepted = Vec::new();
@@ -72,8 +64,6 @@ impl Server {
         self.clients.contains_key(&token)
     }
 
-    /// Reads what the client behind `token` sent. Windows send nothing, so
-    /// this mostly notices them closing.
     pub fn read(&mut self, token: u64) -> Request {
         let Some(stream) = self.clients.get_mut(&token) else { return Request::None };
         let mut buffer = [0; 64];
@@ -100,9 +90,6 @@ impl Server {
     }
 }
 
-/// Asks the engine running at `path` to let go of the mice, and waits until
-/// it has. Returns the connection, which must stay open: the other engine
-/// takes over again once it closes.
 pub fn ask_to_step_aside(path: &Path) -> anyhow::Result<UnixStream> {
     let mut stream = UnixStream::connect(path)?;
     stream.set_read_timeout(Some(HANDOVER_TIMEOUT))?;
@@ -124,8 +111,6 @@ pub fn ask_to_step_aside(path: &Path) -> anyhow::Result<UnixStream> {
     }
 }
 
-/// Sends a whole line or gives up on the window. A window too slow to take
-/// a line is dropped rather than allowed to stall the mice; it reconnects.
 fn send(stream: &mut UnixStream, line: &str) -> bool {
     match stream.write(line.as_bytes()) {
         Ok(written) if written == line.len() => true,

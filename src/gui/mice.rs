@@ -1,6 +1,3 @@
-//! The Mice & Startup dialog: settings that belong to this computer and stay
-//! the same whatever the curve.
-
 use super::controls::{self, SliderRow, Spec, SwitchRow};
 use super::info::Info;
 use super::service;
@@ -17,7 +14,6 @@ struct Entry {
     connected: bool,
 }
 
-/// Connected mice first, then mice that have settings but are not plugged in.
 fn entries(settings: &Config, connected: &[ipc::Mouse]) -> Vec<Entry> {
     let mut entries: Vec<Entry> = connected
         .iter()
@@ -42,8 +38,6 @@ fn title(identity: &MouseIdentity) -> String {
     }
 }
 
-/// A page of the dialog: a header bar with the title (and a back button on
-/// pages below the first) over a column with the sidebar's spacing.
 fn page(title: &str, column: &gtk::Box) -> adw::NavigationPage {
     let scrolled = gtk::ScrolledWindow::builder()
         .hscrollbar_policy(gtk::PolicyType::Never)
@@ -55,7 +49,6 @@ fn page(title: &str, column: &gtk::Box) -> adw::NavigationPage {
     adw::NavigationPage::builder().title(title).child(&toolbar).build()
 }
 
-/// 20px between sections, 10px within, as in the sidebar.
 fn column() -> gtk::Box {
     gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -67,7 +60,6 @@ fn column() -> gtk::Box {
         .build()
 }
 
-/// A heading, with an (i) when `info` is set, above what follows it.
 fn section(title: &str, info: &str) -> gtk::Box {
     let section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(controls::GAP).build();
     let heading = gtk::Box::builder().spacing(6).build();
@@ -79,8 +71,6 @@ fn section(title: &str, info: &str) -> gtk::Box {
     section
 }
 
-/// Startup first, then a switch for each mouse. A mouse's row opens its page
-/// with its DPI and polling rate.
 pub fn present(
     parent: &impl IsA<gtk::Widget>,
     settings: Rc<RefCell<Config>>,
@@ -136,15 +126,13 @@ pub fn present(
 
     navigation.add(&page("Mice & Startup", &main));
     let dialog = adw::Dialog::builder().title("Mice & Startup").content_width(480).child(&navigation).build();
-    // The row's handlers last as long as the dialog.
+    // Keeps the handlers alive as long as the dialog.
     dialog.connect_closed(move |_| {
         let _ = &login;
     });
     dialog.present(Some(parent));
 }
 
-/// Adds a mouse's row, with its switch, to `card`, and returns the page its
-/// row opens: its DPI and polling rate.
 fn mouse(entry: Entry, settings: &Rc<RefCell<Config>>, save: &Save, card: &gtk::ListBox) -> adw::NavigationPage {
     let current = settings.borrow().mouse(&entry.identity).cloned();
     let name = title(&entry.identity);
@@ -212,7 +200,7 @@ fn mouse(entry: Entry, settings: &Rc<RefCell<Config>>, save: &Save, card: &gtk::
     let on_dpi = Rc::clone(&edit);
     dpi.connect_changed(move |value| on_dpi(&|mouse| mouse.timing.dpi = value as u32));
     rate.connect_changed(move |value| edit(&|mouse| mouse.timing.polling_rate = value as u32));
-    // The rows' handlers last as long as the page.
+    // Keeps the handlers alive as long as the page.
     let page = page(&name, &content);
     page.connect_destroy(move |_| {
         let _ = (&dpi, &rate);
