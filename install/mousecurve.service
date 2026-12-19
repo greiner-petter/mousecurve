@@ -2,6 +2,8 @@
 Description=Apply your mousecurve curve
 Documentation=https://github.com/greiner-petter/mousecurve
 ConditionUser=!@system
+# The engine starts this once per mouse it attaches, and the path unit on every save.
+StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
