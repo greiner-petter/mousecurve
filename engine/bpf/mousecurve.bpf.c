@@ -2,7 +2,7 @@
 #include "hid_bpf.h"
 #include <bpf/bpf_helpers.h>
 #include <bpf/bpf_tracing.h>
-#include "params.h"
+#include "accel.h"
 
 /* The kernel rounds every device's report buffer up to a multiple of 64 bytes. */
 #define REPORT_BYTES 64
@@ -27,14 +27,6 @@ const volatile struct layout layout = {};
 struct {
 	__uint(type, BPF_MAP_TYPE_ARRAY);
 	__uint(max_entries, 1);
-	/* By size, so libbpf-cargo skips the type: it derives Default, which large arrays lack. */
-	__uint(key_size, sizeof(__u32));
-	__uint(value_size, sizeof(struct params));
-} params SEC(".maps");
-
-struct {
-	__uint(type, BPF_MAP_TYPE_ARRAY);
-	__uint(max_entries, 1);
 	__type(key, __u32);
 	__type(value, struct stats);
 } stats SEC(".maps");
@@ -42,15 +34,6 @@ struct {
 __u64 last_ns;
 __s64 carry_x;
 __s64 carry_y;
-
-static const struct params *accel_params(void)
-{
-	__u32 zero = 0;
-
-	return bpf_map_lookup_elem(&params, &zero);
-}
-
-#include "accel.h"
 
 static __s32 get_field(__u8 *data, __u32 bit, __u32 size)
 {

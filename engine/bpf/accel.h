@@ -1,19 +1,41 @@
 // SPDX-License-Identifier: MIT OR GPL-2.0
-/*
- * The curve in fixed point, shared by the BPF program and the host tests that compare it with
- * mousecurve_core's floating-point pipeline. The includer defines accel_params().
- */
+/* The curve in fixed point, shared by the BPF program and the host tests that compare it with mousecurve_core's floating-point pipeline. */
 #pragma once
 #include "params.h"
 
 #ifdef __bpf__
+#include <linux/bpf.h>
+#include <bpf/bpf_helpers.h>
+
 /* Global functions are verified once, apart from their callers. */
 #define ACCEL_GLOBAL __noinline
+
+struct {
+	__uint(type, BPF_MAP_TYPE_ARRAY);
+	__uint(max_entries, 1);
+	/* By size, so libbpf-cargo skips the type: it derives Default, which large arrays lack. */
+	__uint(key_size, sizeof(__u32));
+	__uint(value_size, sizeof(struct params));
+} params SEC(".maps");
+
+static const struct params *accel_params(void)
+{
+	__u32 zero = 0;
+
+	return bpf_map_lookup_elem(&params, &zero);
+}
 #else
 #define ACCEL_GLOBAL static
 #ifndef __always_inline
 #define __always_inline inline __attribute__((always_inline))
 #endif
+
+static const struct params *accel_host_params;
+
+static const struct params *accel_params(void)
+{
+	return accel_host_params;
+}
 #endif
 
 #define ONE_Q16 (1LL << 16)
