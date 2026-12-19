@@ -1,10 +1,10 @@
 use crate::accel::SpeedArgs;
 
-const INPUT_TREND_HALFLIFE: f64 = 1.25;
-const OUTPUT_TREND_HALFLIFE: f64 = 0.7;
+pub(crate) const INPUT_TREND_HALFLIFE: f64 = 1.25;
+pub(crate) const OUTPUT_TREND_HALFLIFE: f64 = 0.7;
 const TREND_DAMPENING: f64 = 0.75;
 
-fn coefficients(halflife: f64) -> (f64, f64) {
+pub(crate) fn coefficients(halflife: f64) -> (f64, f64) {
     let window = 0.5f64.powf(halflife.recip());
     (window, 1.0 - (1.0 - window).sqrt())
 }

@@ -216,7 +216,6 @@ impl Window {
 
     fn profile_edited(self: &Rc<Self>) {
         self.graph.redraw();
-        self.update_banner();
         let problem = validate_profile(&self.config.borrow().curve).err().map(|error| error.to_string());
         self.editor.show_problem(problem.as_deref());
         if problem.is_some() {
@@ -360,7 +359,6 @@ impl Window {
     }
 
     fn banner(&self) -> (String, &'static str, BannerAction) {
-        let ignored = engine::unsupported(&self.config.borrow().curve);
         let plain = |title: String| (title, "", BannerAction::None);
         match &*self.engine.borrow() {
             Engine::Unsupported => {
@@ -372,8 +370,6 @@ impl Window {
         }
         if !self.apply_problem.borrow().is_empty() {
             plain(format!("Changes are not applied: {}", self.apply_problem.borrow()))
-        } else if !ignored.is_empty() {
-            plain(format!("The kernel engine ignores {}", ignored.join(" and ")))
         } else if let Some(driver) = self.kernel_driver.get() {
             plain(format!("The {driver} kernel driver also accelerates the mouse, which distorts your curve"))
         } else if self.desktop_accelerates.get() {

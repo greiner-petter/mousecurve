@@ -2,9 +2,11 @@
 /* The BPF program's math built for the host, for engine/tests/accel.rs. */
 #include "accel.h"
 
-__u64 mousecurve_accelerate(const struct params *p, __s32 dx, __s32 dy, __u64 elapsed_ns, __s64 *x, __s64 *y)
+__u64 mousecurve_accelerate(const struct params *p, struct accel_state *state, __s32 dx, __s32 dy, __u64 elapsed_ns,
+			    __s64 *x, __s64 *y)
 {
 	accel_host_params = p;
+	accel_host_state = state;
 	return accelerate(p, dx, dy, elapsed_ns, x, y);
 }
 

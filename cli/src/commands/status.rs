@@ -33,7 +33,6 @@ pub struct Status {
     pub active: bool,
     pub mice: Vec<Mouse>,
     pub problem: String,
-    pub ignored: Vec<&'static str>,
     #[serde(skip)]
     config: Config,
 }
@@ -54,7 +53,7 @@ impl Status {
             Some(Ok(())) if config.active => (State::On, String::new()),
             Some(Ok(())) => (State::Off, String::new()),
         };
-        Self { state, active: config.active, mice, problem, ignored: engine::unsupported(&config.curve), config }
+        Self { state, active: config.active, mice, problem, config }
     }
 
     pub fn details(&self) -> Vec<String> {
@@ -71,9 +70,6 @@ impl Status {
                 lines.push("this kernel lacks HID-BPF: mousecurve needs Linux 6.11 or newer".to_owned())
             }
             State::On | State::Off => {}
-        }
-        for feature in &self.ignored {
-            lines.push(format!("the kernel engine ignores {feature}"));
         }
         for mouse in &self.mice {
             let enabled = self.config.mouse(&mouse.identity).is_none_or(|settings| settings.enabled);

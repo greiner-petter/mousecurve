@@ -1,4 +1,6 @@
-use crate::accel::{AccelArgs, Curve, DeviceTiming, Profile};
+use crate::accel::{
+    AccelArgs, Curve, DeviceTiming, INPUT_TREND_HALFLIFE, MAX_LP_NORM, OUTPUT_TREND_HALFLIFE, Profile, coefficients,
+};
 use crate::config::{Config, MouseIdentity};
 use anyhow::{Context, bail};
 use bytemuck::{Pod, Zeroable};
@@ -18,11 +20,12 @@ const TABLE_OCTAVES: usize = 13;
 const TABLE_FIRST_OCTAVE: i32 = -4;
 pub const TABLE_ENTRIES: usize = TABLE_OCTAVES * TABLE_STEPS + 1;
 
-const NORM_EUCLIDEAN: u32 = 0;
-const NORM_SUM: u32 = 1;
-const NORM_MAX: u32 = 2;
+pub const NORM_STEPS: usize = 256;
+const FILTERS: usize = 3;
+const MAX_LOG: f64 = 4096.0;
 
 const Q16: f64 = 65_536.0;
+const Q24: f64 = 16_777_216.0;
 const Q30: f64 = 1_073_741_824.0;
 const NS_PER_MS: f64 = 1e6;
 const MAX_SCALE: f64 = 256.0;
@@ -30,6 +33,14 @@ const MAX_WEIGHT: f64 = 64.0;
 const MAX_DPI_FACTOR: f64 = 16.0;
 const MAX_LIMIT_SPEED: f64 = 16_777_216.0;
 const MIN_TIME_NS: u64 = 1_000;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct Filter {
+    pub log_q24: [i64; 4],
+    pub enabled: u32,
+    pub reserved: u32,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
@@ -50,11 +61,12 @@ pub struct Params {
     pub out_x_neg_q16: i64,
     pub out_y_pos_q16: i64,
     pub out_y_neg_q16: i64,
+    pub filters: [Filter; FILTERS],
     pub active: u32,
     pub whole: u32,
-    pub norm: u32,
-    pub reserved: u32,
     pub table: [[u32; TABLE_ENTRIES]; 2],
+    pub norm: [u32; NORM_STEPS + 1],
+    pub reserved: u32,
 }
 
 #[repr(C)]
@@ -89,13 +101,29 @@ fn table(args: &AccelArgs) -> [u32; TABLE_ENTRIES] {
     table
 }
 
-fn norm(lp_norm: f64) -> u32 {
-    if lp_norm <= 0.0 || lp_norm >= crate::accel::MAX_LP_NORM {
-        NORM_MAX
-    } else if lp_norm == 1.0 {
-        NORM_SUM
-    } else {
-        NORM_EUCLIDEAN
+/// max(x, y)·f(min/max) is the Lp norm, with f(t) = (1 + t^p)^(1/p).
+fn norm(lp_norm: f64) -> [u32; NORM_STEPS + 1] {
+    let max = lp_norm <= 0.0 || lp_norm >= MAX_LP_NORM;
+    let mut table = [0; NORM_STEPS + 1];
+    for (step, entry) in table.iter_mut().enumerate() {
+        let t = step as f64 / NORM_STEPS as f64;
+        let factor = if max { 1.0 } else { (1.0 + t.powf(lp_norm)).powf(lp_norm.recip()) };
+        *entry = q16(factor, MAX_SCALE) as u32;
+    }
+    table
+}
+
+fn filter(halflife: f64, trend_halflife: Option<f64>) -> Filter {
+    if halflife <= 0.0 {
+        return Filter::default();
+    }
+    let (window, cutoff) = coefficients(halflife);
+    let (window_trend, cutoff_trend) = trend_halflife.map_or((1.0, 1.0), coefficients);
+    let log = |coefficient: f64| (-coefficient.log2()).clamp(0.0, MAX_LOG);
+    Filter {
+        log_q24: [window, cutoff, window_trend, cutoff_trend].map(|c| (log(c) * Q24).round() as i64),
+        enabled: 1,
+        reserved: 0,
     }
 }
 
@@ -128,11 +156,16 @@ impl Params {
             out_x_neg_q16: out(scale * profile.lr_ratio),
             out_y_pos_q16: out(scale * profile.yx_ratio),
             out_y_neg_q16: out(scale * profile.yx_ratio * profile.ud_ratio),
+            filters: [
+                filter(profile.speed.input_smooth_halflife, Some(INPUT_TREND_HALFLIFE)),
+                filter(profile.speed.scale_smooth_halflife, None),
+                filter(profile.speed.output_smooth_halflife, Some(OUTPUT_TREND_HALFLIFE)),
+            ],
             active: u32::from(active),
             whole: u32::from(profile.speed.whole),
+            table: [table(&profile.accel_x), table(&profile.accel_y)],
             norm: norm(profile.speed.lp_norm),
             reserved: 0,
-            table: [table(&profile.accel_x), table(&profile.accel_y)],
         }
     }
 
@@ -150,22 +183,6 @@ impl Params {
     pub fn pass_through() -> Self {
         Self::new(&Profile::default(), &DeviceTiming::default(), false)
     }
-}
-
-pub fn unsupported(profile: &Profile) -> Vec<&'static str> {
-    let speed = &profile.speed;
-    let smoothing = [speed.input_smooth_halflife, speed.scale_smooth_halflife, speed.output_smooth_halflife];
-    let lp_norm = speed.lp_norm;
-    [
-        (smoothing.iter().any(|&halflife| halflife > 0.0), "smoothing"),
-        (
-            speed.whole && norm(lp_norm) == NORM_EUCLIDEAN && lp_norm != 2.0,
-            "Lp norms other than 1, 2 and ∞ (2 is used)",
-        ),
-    ]
-    .into_iter()
-    .filter_map(|(unsupported, name)| unsupported.then_some(name))
-    .collect()
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

@@ -11,9 +11,21 @@
 #define TABLE_FIRST_BIT 12
 #define TABLE_LAST_BIT (TABLE_FIRST_BIT + TABLE_OCTAVES - 1)
 
-#define NORM_EUCLIDEAN 0
-#define NORM_SUM 1
-#define NORM_MAX 2
+/* The Lp norm as max(x, y)·f(min/max), with f(t) = (1 + t^p)^(1/p) sampled over [0, 1]. */
+#define NORM_STEPS_BITS 8
+#define NORM_STEPS (1 << NORM_STEPS_BITS)
+
+#define FILTER_INPUT 0
+#define FILTER_SCALE 1
+#define FILTER_OUTPUT 2
+#define FILTERS 3
+
+/* -log2 of the window, cutoff, window trend and cutoff trend coefficients, in Q24. */
+struct filter {
+	__s64 log_q24[4];
+	__u32 enabled;
+	__u32 reserved;
+};
 
 struct params {
 	__s64 cos_q30;
@@ -32,11 +44,12 @@ struct params {
 	__s64 out_x_neg_q16;
 	__s64 out_y_pos_q16;
 	__s64 out_y_neg_q16;
+	struct filter filters[FILTERS];
 	__u32 active;
 	__u32 whole;
-	__u32 norm;
-	__u32 reserved;
 	__u32 table[2][TABLE_ENTRIES];
+	__u32 norm[NORM_STEPS + 1];
+	__u32 reserved;
 };
 
 struct stats {

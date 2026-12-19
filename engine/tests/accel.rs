@@ -1,27 +1,49 @@
 use glam::IVec2;
-use mousecurve_core::accel::{AccelArgs, CapMode, DeviceTiming, Mode, Pipeline, Profile, Vec2, validate_profile};
+use mousecurve_core::accel::{
+    AccelArgs, CapMode, DeviceTiming, Mode, Pipeline, Profile, SpeedArgs, Vec2, validate_profile,
+};
 use mousecurve_core::engine::Params;
 
 unsafe extern "C" {
-    fn mousecurve_accelerate(params: *const Params, dx: i32, dy: i32, elapsed_ns: u64, x: *mut i64, y: *mut i64)
-    -> u64;
+    fn mousecurve_accelerate(
+        params: *const Params,
+        state: *mut State,
+        dx: i32,
+        dy: i32,
+        elapsed_ns: u64,
+        x: *mut i64,
+        y: *mut i64,
+    ) -> u64;
     fn mousecurve_take(value_q16: i64, carry_q16: *mut i64, minimum: i32, maximum: i32) -> i32;
 }
 
 const FIELD_LIMIT: i32 = 32767;
 const REPORTS: usize = 4000;
 
+/// accel.h's accel_state: a total and a trend for each of two averages, three filters and two axes.
+type State = [i64; 24];
+
 struct Kernel {
     params: Params,
+    state: State,
     carry: [i64; 2],
 }
 
 impl Kernel {
     fn process(&mut self, counts: IVec2, elapsed_ms: f64) -> (IVec2, f64) {
         let (mut x, mut y) = (0, 0);
-        // SAFETY: params outlives the call, which writes one i64 through each of x and y.
+        // SAFETY: params and state outlive the call, state has accel_state's size and layout, and the call writes
+        // one i64 through each of x and y.
         let speed = unsafe {
-            mousecurve_accelerate(&self.params, counts.x, counts.y, (elapsed_ms * 1e6) as u64, &mut x, &mut y)
+            mousecurve_accelerate(
+                &self.params,
+                &mut self.state,
+                counts.x,
+                counts.y,
+                (elapsed_ms * 1e6) as u64,
+                &mut x,
+                &mut y,
+            )
         };
         let [carry_x, carry_y] = &mut self.carry;
         // SAFETY: each carry is a valid i64 the call reads and writes.
@@ -151,6 +173,50 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
             timing.clone(),
         ),
         (
+            "Lp norm 3",
+            with(|p| {
+                p.accel_x = steep.clone();
+                p.speed.lp_norm = 3.0;
+            }),
+            timing.clone(),
+        ),
+        (
+            "Lp norm 1.5",
+            with(|p| {
+                p.accel_x = steep.clone();
+                p.speed.lp_norm = 1.5;
+            }),
+            timing.clone(),
+        ),
+        (
+            "smoothing",
+            with(|p| {
+                p.accel_x = steep.clone();
+                p.speed = SpeedArgs {
+                    input_smooth_halflife: 2.0,
+                    scale_smooth_halflife: 1.0,
+                    output_smooth_halflife: 3.0,
+                    ..SpeedArgs::default()
+                };
+            }),
+            timing.clone(),
+        ),
+        (
+            "smoothing per axis",
+            with(|p| {
+                p.accel_x = steep.clone();
+                p.accel_y = curve(Mode::Power, |a| a.exponent_power = 0.3);
+                p.speed = SpeedArgs {
+                    whole: false,
+                    input_smooth_halflife: 5.0,
+                    scale_smooth_halflife: 0.5,
+                    output_smooth_halflife: 1.0,
+                    ..SpeedArgs::default()
+                };
+            }),
+            timing.clone(),
+        ),
+        (
             "speed limits",
             with(|p| {
                 p.accel_x = steep.clone();
@@ -175,7 +241,7 @@ fn kernel_math_matches_the_pipeline() {
     for (name, profile, timing) in profiles() {
         validate_profile(&profile).unwrap_or_else(|error| panic!("{name}: {error}"));
         let mut pipeline = Pipeline::new(&profile, &timing);
-        let mut kernel = Kernel { params: Params::new(&profile, &timing, true), carry: [0; 2] };
+        let mut kernel = Kernel { params: Params::new(&profile, &timing, true), state: [0; 24], carry: [0; 2] };
         let mut random = Random(0x9e37_79b9_7f4a_7c15);
         let (mut expected, mut actual, mut magnitude) = (IVec2::ZERO, IVec2::ZERO, 0i64);
         for _ in 0..REPORTS {

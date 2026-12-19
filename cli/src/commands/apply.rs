@@ -2,9 +2,6 @@ use mousecurve_core::config::{self, Config};
 use mousecurve_core::engine;
 
 pub fn apply(config: &Config) -> anyhow::Result<()> {
-    for feature in engine::unsupported(&config.curve) {
-        eprintln!("warning: the kernel engine ignores {feature}");
-    }
     let mice = engine::apply(config)?;
     if mice == 0 {
         eprintln!("warning: no mouse has the engine attached yet");
