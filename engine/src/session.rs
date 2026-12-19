@@ -1,19 +1,11 @@
-use anyhow::{Context, bail};
 use log::warn;
-use mousecurve_core::config::{Config, MouseIdentity};
-use mousecurve_core::engine::Params;
 use nix::libc;
 use nix::unistd::{Uid, User};
 use std::ffi::{CString, c_char, c_int};
-use std::fs::File;
-use std::io::{self, Read};
 use std::os::unix::process::CommandExt;
-use std::path::Path;
 use std::process::Command;
 
 const DEFAULT_SEAT: &str = "seat0";
-const CONFIG: &str = ".config/mousecurve/config.toml";
-const MAX_CONFIG_BYTES: u64 = 1 << 20;
 
 #[link(name = "systemd")]
 unsafe extern "C" {
@@ -32,42 +24,21 @@ fn active_user(seat: &str) -> Option<User> {
     User::from_uid(Uid::from_raw(uid)).ok().flatten()
 }
 
-/// Read as the user, so a symlink in their home can't make root read files they couldn't.
-fn read_config(user: &User) -> anyhow::Result<Config> {
-    let path = user.dir.join(CONFIG);
-    let output = Command::new(std::env::current_exe()?)
-        .arg("read-config")
-        .arg(&path)
+/// The user's own service applies their curve, so their settings path and permissions hold.
+pub fn apply_for_active_user() {
+    let seat = std::env::var("ID_SEAT").unwrap_or_else(|_| DEFAULT_SEAT.to_owned());
+    let Some(user) = active_user(&seat) else { return };
+    let started = Command::new("systemctl")
+        .args(["--user", "start", "--no-block", "mousecurve.service"])
         .env_clear()
+        .env("PATH", "/usr/bin:/bin")
+        .env("XDG_RUNTIME_DIR", format!("/run/user/{}", user.uid))
         .uid(user.uid.as_raw())
         .gid(user.gid.as_raw())
-        .output()
-        .context("starting the config reader")?;
-    if !output.status.success() {
-        bail!("{}", String::from_utf8_lossy(&output.stderr).trim_end());
-    }
-    Config::parse(std::str::from_utf8(&output.stdout)?).with_context(|| format!("{} has a problem", path.display()))
-}
-
-pub fn print_config(path: &Path) -> anyhow::Result<()> {
-    let file = match File::open(path) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
-    };
-    io::copy(&mut file.take(MAX_CONFIG_BYTES), &mut io::stdout())?;
-    Ok(())
-}
-
-/// The curve of whoever sits at the mouse's seat; nobody logged in means pass-through.
-pub fn params(identity: &MouseIdentity) -> Params {
-    let seat = std::env::var("ID_SEAT").unwrap_or_else(|_| DEFAULT_SEAT.to_owned());
-    let Some(user) = active_user(&seat) else { return Params::pass_through() };
-    match read_config(&user) {
-        Ok(config) => Params::for_mouse(&config, identity),
-        Err(error) => {
-            warn!("passing {} through: {error:#}", user.name);
-            Params::pass_through()
-        }
+        .status();
+    match started {
+        Ok(status) if status.success() => {}
+        Ok(status) => warn!("starting {}'s mousecurve.service: {status}", user.name),
+        Err(error) => warn!("starting {}'s mousecurve.service: {error}", user.name),
     }
 }

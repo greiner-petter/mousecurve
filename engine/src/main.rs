@@ -6,7 +6,6 @@ use clap::Parser;
 use log::error;
 use mousecurve_core::engine::{HID_DEVICES, attached};
 use nix::unistd::Uid;
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 #[derive(Parser)]
@@ -20,8 +19,6 @@ enum Command {
     AttachAll,
     #[command(about = "Detach from every mouse")]
     DetachAll,
-    #[command(hide = true)]
-    ReadConfig { path: PathBuf },
 }
 
 fn each(devices: impl IntoIterator<Item = String>, action: fn(&str) -> anyhow::Result<()>) -> anyhow::Result<()> {
@@ -40,7 +37,7 @@ fn hid_devices() -> anyhow::Result<Vec<String>> {
 }
 
 fn run(command: Command) -> anyhow::Result<()> {
-    if !matches!(command, Command::ReadConfig { .. }) && !Uid::effective().is_root() {
+    if !Uid::effective().is_root() {
         anyhow::bail!("loading BPF programs needs root; udev runs this for you");
     }
     match command {
@@ -48,7 +45,6 @@ fn run(command: Command) -> anyhow::Result<()> {
         Command::Detach { device } => attach::detach(&device),
         Command::AttachAll => each(hid_devices()?, attach::attach),
         Command::DetachAll => each(attached().into_iter().map(|mouse| mouse.device), attach::detach),
-        Command::ReadConfig { path } => session::print_config(&path),
     }
 }
 

@@ -46,8 +46,6 @@ pub fn attach(device: &str) -> anyhow::Result<()> {
     let Some(layout) = layout::find(&descriptor).with_context(|| format!("reading {device}'s reports"))? else {
         return Ok(());
     };
-    let identity = engine::identity(device)?;
-    let params = session::params(&identity);
     detach(device)?;
 
     let mut storage = MaybeUninit::uninit();
@@ -68,7 +66,7 @@ pub fn attach(device: &str) -> anyhow::Result<()> {
     if skel.maps.params.value_size() as usize != size_of::<Params>() {
         bail!("the BPF program and mousecurve_core::engine::Params differ in size");
     }
-    skel.maps.params.update(&0u32.to_ne_bytes(), params.bytes(), MapFlags::ANY)?;
+    skel.maps.params.update(&0u32.to_ne_bytes(), Params::pass_through().bytes(), MapFlags::ANY)?;
     let mut link = skel.maps.mousecurve.attach_struct_ops().with_context(|| format!("attaching to {device}"))?;
 
     open_pin_root()?;
@@ -87,7 +85,8 @@ pub fn attach(device: &str) -> anyhow::Result<()> {
         let _ = fs::remove_dir_all(&directory);
         return Err(error.context(format!("pinning {}", directory.display())));
     }
-    info!("attached to {device} ({})", identity.name);
+    info!("attached to {device} ({})", engine::identity(device).map(|identity| identity.name).unwrap_or_default());
+    session::apply_for_active_user();
     Ok(())
 }
 

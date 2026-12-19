@@ -4,7 +4,7 @@ Documentation=https://github.com/greiner-petter/mousecurve
 ConditionUser=!@system
 
 [Path]
-PathChanged=%h/.config/mousecurve/config.toml
+PathChanged=%E/mousecurve/config.toml
 Unit=mousecurve.service
 
 [Install]
