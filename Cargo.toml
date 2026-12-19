@@ -1,10 +1,9 @@
 [workspace]
 resolver = "3"
-members = ["core", "engine", "cli", "gui", "hidbpf"]
-default-members = ["core", "engine", "cli", "gui"]
+members = ["core", "engine", "cli", "gui"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.3.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/greiner-petter/mousecurve"
@@ -20,9 +19,11 @@ glam = { version = "0.34", features = ["serde"] }
 smart-default = "0.7"
 dirs = "7"
 tempfile = "3"
-evdev = "0.13"
-udev = "0.9"
-slab = "0.4"
+libbpf-rs = { version = "0.28", default-features = false }
+libbpf-cargo = { version = "0.28", default-features = false }
+hidreport = "0.6"
+bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
+cc = "1"
 nix = "0.32"
 log = "0.4"
 env_logger = "0.11"

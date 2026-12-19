@@ -1,9 +1,8 @@
-use super::controls::{self, SliderRow, Spec, SwitchRow};
+use super::controls::{self, SliderRow, Spec};
 use super::info::Info;
-use super::service;
 use adw::prelude::*;
 use mousecurve_core::config::{Config, MouseIdentity, MouseSettings};
-use mousecurve_core::ipc;
+use mousecurve_core::engine::Mouse;
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -14,14 +13,9 @@ struct Entry {
     connected: bool,
 }
 
-fn entries(settings: &Config, connected: &[ipc::Mouse]) -> Vec<Entry> {
-    let mut entries: Vec<Entry> = connected
-        .iter()
-        .map(|mouse| Entry {
-            identity: MouseIdentity { vendor: mouse.vendor, product: mouse.product, name: mouse.name.clone() },
-            connected: true,
-        })
-        .collect();
+fn entries(settings: &Config, connected: &[Mouse]) -> Vec<Entry> {
+    let mut entries: Vec<Entry> =
+        connected.iter().map(|mouse| Entry { identity: mouse.identity.clone(), connected: true }).collect();
     for mouse in &settings.mice {
         if !entries.iter().any(|entry| mouse.matches(&entry.identity)) {
             entries.push(Entry { identity: mouse.identity.clone(), connected: false });
@@ -71,39 +65,16 @@ fn section(title: &str, info: &str) -> gtk::Box {
     section
 }
 
-pub fn present(
-    parent: &impl IsA<gtk::Widget>,
-    settings: Rc<RefCell<Config>>,
-    connected: Option<&[ipc::Mouse]>,
-    save: Save,
-) {
+pub fn present(parent: &impl IsA<gtk::Widget>, settings: Rc<RefCell<Config>>, connected: &[Mouse], save: Save) {
     let navigation = adw::NavigationView::new();
     let main = column();
 
-    let startup = section("Startup", "");
-    let login = SwitchRow::new("Start at Login", "Keeps your curve applied after this window closes.", false);
-    login.set_resettable(false);
-    login.set_active(service::starts_at_login());
-    let shown = Rc::downgrade(&login);
-    login.connect_changed(move |active| {
-        if !service::set_starts_at_login(active)
-            && let Some(login) = shown.upgrade()
-        {
-            login.set_active(service::starts_at_login());
-        }
-    });
-    let card = controls::boxed_list();
-    card.append(&login.row);
-    startup.append(&card);
-    main.append(&startup);
-
     let mice = section("Mice", "Switch a mouse off to leave it as your desktop sets it.");
     let card = controls::boxed_list();
-    let list = entries(&settings.borrow(), connected.unwrap_or_default());
+    let list = entries(&settings.borrow(), connected);
     if list.is_empty() {
-        let text = if connected.is_some() { "No mice found" } else { "Start the background service to see your mice" };
         let label = gtk::Label::builder()
-            .label(text)
+            .label("No mice have mousecurve attached")
             .xalign(0.0)
             .wrap(true)
             .margin_top(controls::GAP)
@@ -124,12 +95,8 @@ pub fn present(
     mice.append(&card);
     main.append(&mice);
 
-    navigation.add(&page("Mice & Startup", &main));
-    let dialog = adw::Dialog::builder().title("Mice & Startup").content_width(480).child(&navigation).build();
-    // Keeps the handlers alive as long as the dialog.
-    dialog.connect_closed(move |_| {
-        let _ = &login;
-    });
+    navigation.add(&page("Mice", &main));
+    let dialog = adw::Dialog::builder().title("Mice").content_width(480).child(&navigation).build();
     dialog.present(Some(parent));
 }
 

@@ -1,12 +1,13 @@
 use super::desktop::{self, Desktop};
 use super::editor::Editor;
 use super::graph::Graph;
-use super::{link, mice, service};
+use super::link::{self, Engine};
+use super::mice;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use mousecurve_core::accel::{Profile, validate_profile};
 use mousecurve_core::config::{Config, Source};
-use mousecurve_core::ipc::{Message, Status};
+use mousecurve_core::engine;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -16,16 +17,8 @@ const NARROW_WIDTH_SP: f64 = 800.0;
 const SIDEBAR_WIDTH: i32 = 390;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Engine {
-    Unknown,
-    Unreachable,
-    Running,
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
 enum BannerAction {
     None,
-    StartService,
     FlattenDesktop,
 }
 
@@ -40,8 +33,8 @@ pub struct Window {
     config: Rc<RefCell<Config>>,
     saved: RefCell<Config>,
     pending_save: RefCell<Option<glib::SourceId>>,
-    engine: Cell<Engine>,
-    status: RefCell<Status>,
+    engine: RefCell<Engine>,
+    apply_problem: RefCell<String>,
     desktop: Desktop,
     desktop_accelerates: Cell<bool>,
     kernel_driver: Cell<Option<&'static str>>,
@@ -84,8 +77,8 @@ impl Window {
                 config,
                 saved,
                 pending_save: RefCell::new(None),
-                engine: Cell::new(Engine::Unknown),
-                status: RefCell::new(Status::default()),
+                engine: RefCell::new(Engine::Unknown),
+                apply_problem: RefCell::new(String::new()),
                 desktop: Desktop::detect(),
                 desktop_accelerates: Cell::new(false),
                 kernel_driver: Cell::new(None),
@@ -95,9 +88,14 @@ impl Window {
         window.build(application);
         window.show_curve();
         window.watch_files();
-        link::follow(weak!(&window, |window, message| {
-            window.engine_message(message);
-        }));
+        link::follow(
+            weak!(&window, |window, engine| {
+                window.engine_changed(engine);
+            }),
+            weak!(&window, |window, speed| {
+                window.graph.show_live_speed(speed);
+            }),
+        );
         window
     }
 
@@ -111,7 +109,7 @@ impl Window {
         curve.append(Some("Import from _YeetMouse…"), Some("win.import-yeetmouse"));
         curve.append(Some("_Reset to Defaults"), Some("win.reset-profile"));
         let app = gio::Menu::new();
-        app.append(Some("_Mice & Startup"), Some("win.mice"));
+        app.append(Some("_Mice"), Some("win.mice"));
         app.append(Some("_About mousecurve"), Some("win.about"));
         let primary = gio::Menu::new();
         primary.append_section(None, &curve);
@@ -218,6 +216,7 @@ impl Window {
 
     fn profile_edited(self: &Rc<Self>) {
         self.graph.redraw();
+        self.update_banner();
         let problem = validate_profile(&self.config.borrow().curve).err().map(|error| error.to_string());
         self.editor.show_problem(problem.as_deref());
         if problem.is_some() {
@@ -252,8 +251,19 @@ impl Window {
             return;
         }
         match config.save(&self.path) {
-            Ok(()) => *self.saved.borrow_mut() = config,
+            Ok(()) => {
+                self.apply(&config);
+                *self.saved.borrow_mut() = config;
+            }
             Err(error) => self.report(&error),
+        }
+    }
+
+    fn apply(&self, config: &Config) {
+        let problem = engine::apply(config).err().map(|error| format!("{error:#}")).unwrap_or_default();
+        if *self.apply_problem.borrow() != problem {
+            *self.apply_problem.borrow_mut() = problem;
+            self.update_banner();
         }
     }
 
@@ -336,47 +346,36 @@ impl Window {
         }
     }
 
-    fn engine_message(&self, message: Option<Message>) {
-        match message {
-            Some(Message::Speed(speed)) => self.graph.show_live_speed(speed),
-            Some(Message::SteppedAside) => {}
-            Some(Message::Status(status)) => {
-                let mice_changed = status.mice != self.status.borrow().mice || self.engine.get() != Engine::Running;
-                self.engine.set(Engine::Running);
-                *self.status.borrow_mut() = status;
-                if mice_changed {
-                    self.desktop_accelerates.set(self.desktop.accelerates());
-                    self.kernel_driver.set(desktop::kernel_driver());
-                }
-                self.update_banner();
-            }
-            None => {
-                if self.engine.replace(Engine::Unreachable) != Engine::Unreachable {
-                    self.update_banner();
-                }
+    fn engine_changed(&self, engine: &Engine) {
+        let mice_changed = engine.mice() != self.engine.borrow().mice();
+        *self.engine.borrow_mut() = engine.clone();
+        if mice_changed {
+            self.desktop_accelerates.set(self.desktop.accelerates());
+            self.kernel_driver.set(desktop::kernel_driver());
+            if matches!(engine, Engine::Attached(_)) {
+                self.apply(&self.saved.borrow().clone());
             }
         }
+        self.update_banner();
     }
 
-    fn update_banner(&self) {
-        let status = self.status.borrow();
-        let (title, button, action) = if self.engine.get() == Engine::Unreachable {
-            ("The background service is not running".to_owned(), "_Start", BannerAction::StartService)
-        } else if self.engine.get() == Engine::Unknown {
-            (String::new(), "", BannerAction::None)
-        } else if status.missing_access {
-            ("Restart your computer to give mousecurve access to your mice".to_owned(), "", BannerAction::None)
-        } else if !status.problem.is_empty() {
-            (format!("Changes are not applied: {}", status.problem), "", BannerAction::None)
+    fn banner(&self) -> (String, &'static str, BannerAction) {
+        let ignored = engine::unsupported(&self.config.borrow().curve);
+        let plain = |title: String| (title, "", BannerAction::None);
+        match &*self.engine.borrow() {
+            Engine::Unsupported => {
+                return plain("This kernel lacks HID-BPF; mousecurve needs Linux 6.11 or newer".into());
+            }
+            Engine::Detached => return plain("No mouse has mousecurve attached yet; reconnect your mouse".into()),
+            Engine::Unreachable(problem) => return plain(format!("Can not reach your mice: {problem}")),
+            Engine::Unknown | Engine::Attached(_) => {}
+        }
+        if !self.apply_problem.borrow().is_empty() {
+            plain(format!("Changes are not applied: {}", self.apply_problem.borrow()))
+        } else if !ignored.is_empty() {
+            plain(format!("The kernel engine ignores {}", ignored.join(" and ")))
         } else if let Some(driver) = self.kernel_driver.get() {
-            (
-                format!("The {driver} kernel driver also accelerates the mouse, which distorts your curve"),
-                "",
-                BannerAction::None,
-            )
-        } else if let Some(mouse) = status.mice.iter().find(|mouse| mouse.held_elsewhere) {
-            let name = if mouse.name.is_empty() { "a mouse" } else { &mouse.name };
-            (format!("Another program holds {name}, so mousecurve can not accelerate it"), "", BannerAction::None)
+            plain(format!("The {driver} kernel driver also accelerates the mouse, which distorts your curve"))
         } else if self.desktop_accelerates.get() {
             (
                 format!("{} also accelerates the pointer, which distorts your curve", self.desktop.name()),
@@ -384,8 +383,12 @@ impl Window {
                 BannerAction::FlattenDesktop,
             )
         } else {
-            (String::new(), "", BannerAction::None)
-        };
+            plain(String::new())
+        }
+    }
+
+    fn update_banner(&self) {
+        let (title, button, action) = self.banner();
         self.banner.set_title(&glib::markup_escape_text(&title));
         self.banner.set_button_label(if button.is_empty() { None } else { Some(button) });
         self.banner.set_revealed(!title.is_empty());
@@ -394,11 +397,6 @@ impl Window {
 
     fn banner_clicked(&self) {
         match self.banner_action.get() {
-            BannerAction::StartService => {
-                if !service::start() {
-                    self.toast("Could not start the background service");
-                }
-            }
             BannerAction::FlattenDesktop => match self.desktop.make_flat() {
                 Ok(()) => {
                     self.desktop_accelerates.set(self.desktop.accelerates());
@@ -411,12 +409,12 @@ impl Window {
     }
 
     fn show_mice(self: Rc<Self>) {
-        let connected = (self.engine.get() == Engine::Running).then(|| self.status.borrow().mice.clone());
+        let connected = self.engine.borrow().mice().to_vec();
         let weak = Rc::downgrade(&self);
         mice::present(
             &self.window,
             Rc::clone(&self.config),
-            connected.as_deref(),
+            &connected,
             Rc::new(move || {
                 if let Some(window) = weak.upgrade() {
                     window.write();

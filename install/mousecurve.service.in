@@ -1,11 +1,11 @@
 [Unit]
-Description=mousecurve pointer acceleration
+Description=Apply your mousecurve curve
 Documentation=https://github.com/greiner-petter/mousecurve
 ConditionUser=!@system
 
 [Service]
-ExecStart=@bindir@/mousecurved
-Restart=on-failure
+Type=oneshot
+ExecStart=@bindir@/mousecurvectl apply
 NoNewPrivileges=yes
 LockPersonality=yes
 RestrictRealtime=yes

@@ -1,12 +1,10 @@
-use crate::commands::status::{State, details};
-use crate::connection::Connection;
+use crate::commands::status::Status;
 use clap::ValueEnum;
-use mousecurve_core::ipc::{Message, Status};
 use std::io::{self, Write};
 use std::thread::sleep;
 use std::time::Duration;
 
-const RECONNECT: Duration = Duration::from_secs(1);
+const INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Copy, ValueEnum)]
 pub enum Format {
@@ -15,18 +13,18 @@ pub enum Format {
     Waybar,
 }
 
-fn line(format: Format, status: Option<&Status>) -> anyhow::Result<String> {
-    let state = State::of(status);
+fn line(format: Format, status: &Status) -> anyhow::Result<String> {
+    let state = status.state.to_string();
     Ok(match format {
-        Format::Text => state.to_string(),
-        Format::Json => serde_json::to_string(&serde_json::json!({ "state": state.to_string(), "status": status }))?,
+        Format::Text => state,
+        Format::Json => serde_json::to_string(status)?,
         Format::Waybar => {
             let mut tooltip = vec![format!("mousecurve: {state}")];
-            tooltip.extend(status.map(details).unwrap_or_default());
+            tooltip.extend(status.details());
             serde_json::to_string(&serde_json::json!({
-                "text": state.to_string(),
-                "alt": state.to_string(),
-                "class": state.to_string(),
+                "text": state,
+                "alt": state,
+                "class": state,
                 "tooltip": tooltip.join("\n"),
             }))?
         }
@@ -36,23 +34,12 @@ fn line(format: Format, status: Option<&Status>) -> anyhow::Result<String> {
 pub fn run(format: Format) -> anyhow::Result<()> {
     let mut stdout = io::stdout();
     let mut last = String::new();
-    let mut emit = |status: Option<&Status>| -> anyhow::Result<()> {
-        let next = line(format, status)?;
+    loop {
+        let next = line(format, &Status::read())?;
         if next != last {
             writeln!(stdout, "{next}")?;
             last = next;
         }
-        Ok(())
-    };
-    loop {
-        if let Ok(mut connection) = Connection::open() {
-            while let Ok(Some(message)) = connection.next() {
-                if let Message::Status(status) = message {
-                    emit(Some(&status))?;
-                }
-            }
-        }
-        emit(None)?;
-        sleep(RECONNECT);
+        sleep(INTERVAL);
     }
 }

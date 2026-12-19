@@ -2,7 +2,7 @@ use crate::accel::smoothing::Smoothing;
 use crate::accel::{Curve, Profile, Vec2};
 use std::f64::consts::{FRAC_2_PI, FRAC_PI_2};
 
-const MAX_LP_NORM: f64 = 16.0;
+pub(crate) const MAX_LP_NORM: f64 = 16.0;
 
 fn norm(velocity: Vec2, p: f64) -> f64 {
     if p <= 0.0 || p >= MAX_LP_NORM {

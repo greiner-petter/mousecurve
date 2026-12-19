@@ -1,14 +1,14 @@
 BUILDDIR="$startdir/target/makepkg"
 
 pkgname=mousecurve
-pkgver=0.2.0
+pkgver=0.3.0
 pkgrel=1
-pkgdesc='Userspace mouse acceleration with Raw Accel compatible curves'
+pkgdesc='Mouse acceleration in the kernel through HID-BPF, with Raw Accel compatible curves'
 arch=('x86_64' 'aarch64')
 url='https://github.com/greiner-petter/mousecurve'
 license=('MIT')
-depends=('gcc-libs' 'glibc' 'glib2' 'gtk4' 'libadwaita' 'systemd-libs')
-makedepends=('cargo')
+depends=('gcc-libs' 'glibc' 'glib2' 'gtk4' 'libadwaita' 'systemd-libs' 'libbpf')
+makedepends=('cargo' 'clang')
 
 build() {
   cd "$startdir"
@@ -18,12 +18,19 @@ build() {
 
 package() {
   cd "$startdir"
-  install -Dm755 target/release/{mousecurve,mousecurved,mousecurvectl} -t "$pkgdir/usr/bin"
-  install -Dm644 install/70-mousecurve.rules -t "$pkgdir/usr/lib/udev/rules.d"
-  install -dm755 "$pkgdir/usr/lib/systemd/user"
-  sed 's|@bindir@|/usr/bin|' install/mousecurve.service.in > "$pkgdir/usr/lib/systemd/user/mousecurve.service"
-  install -dm755 "$pkgdir/usr/lib/systemd/user/default.target.wants"
+  local libexec=/usr/lib/mousecurve
+  local fill="s|@bindir@|/usr/bin|;s|@libexecdir@|$libexec|"
+  install -Dm755 target/release/{mousecurve,mousecurvectl} -t "$pkgdir/usr/bin"
+  install -Dm755 target/release/mousecurve-engine -t "$pkgdir$libexec"
+  install -dm755 "$pkgdir/usr/lib/udev/rules.d" "$pkgdir/usr/share/libalpm/hooks" \
+    "$pkgdir/usr/lib/systemd/user/default.target.wants"
+  sed "$fill" install/70-mousecurve.rules.in > "$pkgdir/usr/lib/udev/rules.d/70-mousecurve.rules"
+  sed "$fill" install/mousecurve-attach.hook.in > "$pkgdir/usr/share/libalpm/hooks/mousecurve-attach.hook"
+  sed "$fill" install/mousecurve-detach.hook.in > "$pkgdir/usr/share/libalpm/hooks/mousecurve-detach.hook"
+  sed "$fill" install/mousecurve.service.in > "$pkgdir/usr/lib/systemd/user/mousecurve.service"
+  install -Dm644 install/mousecurve.path -t "$pkgdir/usr/lib/systemd/user"
   ln -s ../mousecurve.service "$pkgdir/usr/lib/systemd/user/default.target.wants/mousecurve.service"
+  ln -s ../mousecurve.path "$pkgdir/usr/lib/systemd/user/default.target.wants/mousecurve.path"
   install -Dm644 install/net.greinerpetter.mousecurve.desktop -t "$pkgdir/usr/share/applications"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
   local ctl=target/release/mousecurvectl share="$pkgdir/usr/share"

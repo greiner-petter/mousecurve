@@ -1,3 +1,4 @@
+use crate::commands::apply;
 use mousecurve_core::config::{self, Config};
 
 pub enum Change {
@@ -7,14 +8,13 @@ pub enum Change {
 }
 
 pub fn run(change: Change) -> anyhow::Result<()> {
-    let path = config::path()?;
-    let mut config = Config::load(&path)?;
+    let mut config = Config::load(&config::path()?)?;
     config.active = match change {
         Change::On => true,
         Change::Off => false,
         Change::Toggle => !config.active,
     };
-    config.save(&path)?;
+    apply::save(&config)?;
     println!("{}", if config.active { "on" } else { "off" });
     Ok(())
 }

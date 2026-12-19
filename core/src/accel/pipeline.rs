@@ -31,18 +31,27 @@ pub struct Pipeline {
     carry: Vec2,
 }
 
+impl DeviceTiming {
+    pub fn dpi_factor(&self) -> f64 {
+        if self.dpi > 0 { NORMALIZED_DPI / f64::from(self.dpi) } else { 1.0 }
+    }
+
+    pub fn time_range_ms(&self) -> (f64, f64) {
+        let interval = (self.polling_rate > 0).then(|| 1000.0 / f64::from(self.polling_rate));
+        match interval {
+            Some(interval) if self.lock_to_polling_rate => (interval, interval),
+            Some(interval) => (interval, self.time_max_ms),
+            None => (self.time_min_ms, self.time_max_ms),
+        }
+    }
+}
+
 impl Pipeline {
     pub fn new(profile: &Profile, timing: &DeviceTiming) -> Self {
-        let interval = (timing.polling_rate > 0).then(|| 1000.0 / f64::from(timing.polling_rate));
-        let time_range = match interval {
-            Some(interval) if timing.lock_to_polling_rate => (interval, interval),
-            Some(interval) => (interval, timing.time_max_ms),
-            None => (timing.time_min_ms, timing.time_max_ms),
-        };
         Self {
             accelerator: Accelerator::new(profile),
-            dpi_factor: if timing.dpi > 0 { NORMALIZED_DPI / f64::from(timing.dpi) } else { 1.0 },
-            time_range,
+            dpi_factor: timing.dpi_factor(),
+            time_range: timing.time_range_ms(),
             carry: Vec2::ZERO,
         }
     }

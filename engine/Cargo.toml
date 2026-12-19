@@ -1,6 +1,6 @@
 [package]
 name = "mousecurve-engine"
-description = "Applies the curve to every mouse"
+description = "Attaches mousecurve's HID-BPF program to a mouse"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,19 +8,25 @@ repository.workspace = true
 rust-version.workspace = true
 
 [[bin]]
-name = "mousecurved"
+name = "mousecurve-engine"
 path = "src/main.rs"
 
 [dependencies]
 mousecurve-core.workspace = true
 anyhow.workspace = true
-glam.workspace = true
-evdev.workspace = true
-udev.workspace = true
-slab.workspace = true
-nix = { workspace = true, features = ["event", "inotify", "signal", "fs", "ioctl"] }
+clap.workspace = true
+libbpf-rs.workspace = true
+hidreport.workspace = true
+nix = { workspace = true, features = ["user"] }
 log.workspace = true
 env_logger.workspace = true
+
+[dev-dependencies]
+glam.workspace = true
+
+[build-dependencies]
+libbpf-cargo.workspace = true
+cc.workspace = true
 
 [lints]
 workspace = true

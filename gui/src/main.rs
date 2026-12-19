@@ -14,17 +14,11 @@ mod graph;
 mod info;
 mod link;
 mod mice;
-mod service;
 mod window;
 
 use adw::prelude::*;
 use mousecurve_core::config::{self, Config};
-use nix::sys::prctl;
-use nix::sys::signal::{self, Signal};
-use nix::unistd::Pid;
 use std::cell::RefCell;
-use std::os::unix::process::CommandExt;
-use std::process::{Child, Command};
 use std::rc::Rc;
 use window::Window;
 
@@ -67,23 +61,7 @@ fn open_window(application: &adw::Application) -> Option<Rc<Window>> {
     }
 }
 
-fn start_own_engine() -> Option<Child> {
-    let mut command = Command::new(std::env::current_exe().ok()?.with_file_name("mousecurved"));
-    // SAFETY: prctl is async-signal-safe.
-    unsafe {
-        command.pre_exec(|| Ok(prctl::set_pdeathsig(Signal::SIGTERM)?));
-    }
-    command.spawn().inspect_err(|error| eprintln!("could not start the development engine: {error}")).ok()
-}
-
-fn stop_own_engine(mut engine: Child) {
-    // SIGTERM rather than kill(), so it lets go of the mice the normal way.
-    let _ = signal::kill(Pid::from_raw(engine.id() as i32), Signal::SIGTERM);
-    let _ = engine.wait();
-}
-
 fn main() {
-    let engine = if DEVELOPMENT { start_own_engine() } else { None };
     let application = adw::Application::builder().application_id(APPLICATION_ID).build();
     application.connect_startup(|_| controls::install_css());
     let window: Rc<RefCell<Option<Rc<Window>>>> = Rc::default();
@@ -105,7 +83,4 @@ fn main() {
     });
     application.add_action(&quit);
     application.run_with_args::<&str>(&[]);
-    if let Some(engine) = engine {
-        stop_own_engine(engine);
-    }
 }

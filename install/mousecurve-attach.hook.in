@@ -1,0 +1,10 @@
+[Trigger]
+Type = Package
+Operation = Install
+Operation = Upgrade
+Target = mousecurve
+
+[Action]
+Description = Attaching mousecurve to mice...
+When = PostTransaction
+Exec = @libexecdir@/mousecurve-engine attach-all

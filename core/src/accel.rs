@@ -5,7 +5,8 @@ mod profile;
 mod smoothing;
 mod validation;
 
-use curves::Curve;
+pub(crate) use accelerator::MAX_LP_NORM;
+pub(crate) use curves::Curve;
 pub use curves::{CurvePoint, sample_curve};
 pub use glam::DVec2 as Vec2;
 pub use pipeline::{DeviceTiming, Motion, Pipeline};

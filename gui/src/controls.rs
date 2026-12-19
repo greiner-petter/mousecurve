@@ -361,7 +361,6 @@ pub struct SwitchRow {
     switch: gtk::Switch,
     reset: gtk::Button,
     default: bool,
-    resettable: Cell<bool>,
     quiet: Cell<bool>,
     changed: Handler<bool>,
 }
@@ -376,12 +375,11 @@ impl SwitchRow {
             switch,
             reset,
             default,
-            resettable: Cell::new(true),
             quiet: Cell::new(false),
             changed: RefCell::new(None),
         });
         row.switch.connect_active_notify(weak!(&row, |row, switch| {
-            row.reset.set_visible(row.resettable.get() && switch.is_active() != row.default);
+            row.reset.set_visible(switch.is_active() != row.default);
             if !row.quiet.get()
                 && let Some(changed) = row.changed.borrow().as_ref()
             {
@@ -398,12 +396,7 @@ impl SwitchRow {
         self.quiet.set(true);
         self.switch.set_active(active);
         self.quiet.set(false);
-        self.reset.set_visible(self.resettable.get() && active != self.default);
-    }
-
-    pub fn set_resettable(&self, resettable: bool) {
-        self.resettable.set(resettable);
-        self.reset.set_visible(resettable && self.switch.is_active() != self.default);
+        self.reset.set_visible(active != self.default);
     }
 
     pub fn connect_changed(&self, changed: impl Fn(bool) + 'static) {

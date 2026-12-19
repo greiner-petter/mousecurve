@@ -1,4 +1,5 @@
 mod commands {
+    pub mod apply;
     pub mod check;
     pub mod docs;
     pub mod import;
@@ -7,11 +8,10 @@ mod commands {
     pub mod switch;
     pub mod watch;
 }
-mod connection;
 
 use clap::{Parser, Subcommand};
 use clap_complete::Shell;
-use commands::{check, docs, import, speed, status, switch, watch};
+use commands::{apply, check, docs, import, speed, status, switch, watch};
 use mousecurve_core::config::Source;
 use std::path::PathBuf;
 
@@ -24,16 +24,18 @@ struct Arguments {
 
 #[derive(Subcommand)]
 enum Command {
-    #[command(about = "Show what the engine is doing")]
+    #[command(about = "Show which mice have the curve")]
     Status {
-        #[arg(long, help = "Print the engine's status as JSON")]
+        #[arg(long, help = "Print the status as JSON")]
         json: bool,
     },
-    #[command(about = "Print a line whenever the engine's state changes, for status bars")]
+    #[command(about = "Print a line whenever the state changes, for status bars")]
     Watch {
         #[arg(long, value_enum, default_value_t = watch::Format::Text)]
         format: watch::Format,
     },
+    #[command(about = "Apply the settings file to every mouse; runs at login")]
+    Apply,
     #[command(about = "Turn acceleration on")]
     On,
     #[command(about = "Turn acceleration off; mice keep moving, without the curve")]
@@ -58,6 +60,7 @@ fn main() -> anyhow::Result<()> {
     match Arguments::parse().command {
         Command::Status { json } => status::run(json),
         Command::Watch { format } => watch::run(format),
+        Command::Apply => apply::run(),
         Command::On => switch::run(switch::Change::On),
         Command::Off => switch::run(switch::Change::Off),
         Command::Toggle => switch::run(switch::Change::Toggle),

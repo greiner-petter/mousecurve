@@ -1,17 +1,21 @@
-use crate::connection::Connection;
-use anyhow::bail;
-use mousecurve_core::ipc::{Message, Request};
+use mousecurve_core::engine;
+use std::collections::HashMap;
 use std::io::{self, Write};
+use std::thread::sleep;
+use std::time::Duration;
+
+const INTERVAL: Duration = Duration::from_millis(8);
 
 pub fn run() -> anyhow::Result<()> {
-    let mut connection = Connection::open()?;
-    connection.send(Request::Speed)?;
     let mut stdout = io::stdout();
+    let mut reports = HashMap::new();
     loop {
-        match connection.next()? {
-            Some(Message::Speed(speed)) => writeln!(stdout, "{speed:.2}")?,
-            Some(_) => {}
-            None => bail!("the engine stopped"),
+        for mouse in engine::attached() {
+            let Ok(stats) = engine::stats(&mouse.device) else { continue };
+            if reports.insert(mouse.device, stats.reports).is_some_and(|last| last != stats.reports) {
+                writeln!(stdout, "{:.2}", stats.speed())?;
+            }
         }
+        sleep(INTERVAL);
     }
 }

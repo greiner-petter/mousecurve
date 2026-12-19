@@ -1,0 +1,11 @@
+[Unit]
+Description=Apply your mousecurve curve when its settings change
+Documentation=https://github.com/greiner-petter/mousecurve
+ConditionUser=!@system
+
+[Path]
+PathChanged=%h/.config/mousecurve/config.toml
+Unit=mousecurve.service
+
+[Install]
+WantedBy=default.target
