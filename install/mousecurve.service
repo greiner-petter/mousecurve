@@ -5,7 +5,7 @@ ConditionUser=!@system
 
 [Service]
 Type=oneshot
-ExecStart=@bindir@/mousecurvectl apply
+ExecStart=mousecurvectl apply
 NoNewPrivileges=yes
 LockPersonality=yes
 RestrictRealtime=yes

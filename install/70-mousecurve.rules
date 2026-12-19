@@ -1,0 +1,3 @@
+# "bind" because a mouse's input devices, which name it, appear only with its driver.
+ACTION=="add|bind", SUBSYSTEM=="hid", RUN+="mousecurve-engine attach %k"
+ACTION=="remove", SUBSYSTEM=="hid", RUN+="mousecurve-engine detach %k"

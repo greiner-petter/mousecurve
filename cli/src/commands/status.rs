@@ -64,7 +64,7 @@ impl Status {
             State::NoAccess => lines.push(format!("can not reach the engine: {}", self.problem)),
             State::NoMice => lines.push(
                 "no mouse has the engine attached: reconnect it, or run \
-                 `sudo /usr/lib/mousecurve/mousecurve-engine attach-all`"
+                 `sudo /usr/lib/udev/mousecurve-engine attach-all`"
                     .to_owned(),
             ),
             State::Unsupported => {

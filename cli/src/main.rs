@@ -53,7 +53,7 @@ enum Command {
     #[command(about = "Print the completion script for a shell")]
     Completions { shell: Shell },
     #[command(hide = true)]
-    Manual { directory: PathBuf },
+    Share { directory: PathBuf },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -69,6 +69,6 @@ fn main() -> anyhow::Result<()> {
         Command::ImportRawaccel { file } => import::run(Source::RawAccel, &file),
         Command::ImportYeetmouse { file } => import::run(Source::YeetMouse, &file),
         Command::Completions { shell } => docs::completions::<Arguments>(shell),
-        Command::Manual { directory } => docs::manual::<Arguments>(&directory),
+        Command::Share { directory } => docs::share::<Arguments>(&directory),
     }
 }
