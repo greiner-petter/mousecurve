@@ -20,3 +20,66 @@ pangocairo.workspace = true
 
 [lints]
 workspace = true
+
+# Debian and Ubuntu: cargo deb, then sudo apt install ./target/debian/mousecurve_*.deb
+[package.metadata.deb]
+name = "mousecurve"
+maintainer = "greiner-petter"
+copyright = "greiner-petter"
+license-file = ["../LICENSE", "0"]
+extended-description = "Mouse acceleration in the kernel through HID-BPF, with Raw Accel compatible curves."
+section = "utils"
+depends = "$auto"
+maintainer-scripts = "../install/debian/"
+assets = [
+    ["target/release/mousecurve", "usr/bin/", "755"],
+    ["target/release/mousecurvectl", "usr/bin/", "755"],
+    ["target/release/mousecurve-engine", "usr/lib/udev/", "755"],
+    ["../install/70-mousecurve.rules", "usr/lib/udev/rules.d/", "644"],
+    ["../install/mousecurve-seat.service", "usr/lib/systemd/system/", "644"],
+    ["../install/mousecurve-seat.path", "usr/lib/systemd/system/", "644"],
+    ["../install/mousecurve.service", "usr/lib/systemd/user/", "644"],
+    ["../install/mousecurve.path", "usr/lib/systemd/user/", "644"],
+    ["../install/net.greinerpetter.mousecurve.desktop", "usr/share/applications/", "644"],
+    ["../install/completions/mousecurvectl.bash", "usr/share/bash-completion/completions/mousecurvectl", "644"],
+    ["../install/completions/_mousecurvectl", "usr/share/zsh/vendor-completions/", "644"],
+    ["../install/completions/mousecurvectl.fish", "usr/share/fish/vendor_completions.d/", "644"],
+]
+
+# Fedora: cargo build --release && cargo generate-rpm -p gui, then sudo dnf install ./target/generate-rpm/mousecurve-*.rpm
+# -p takes the crate's folder, though cargo generate-rpm --help says its name.
+[package.metadata.generate-rpm]
+name = "mousecurve"
+summary = "Mouse acceleration in the kernel through HID-BPF, with Raw Accel compatible curves"
+auto-req = "auto"
+assets = [
+    { source = "target/release/mousecurve", dest = "/usr/bin/mousecurve", mode = "755" },
+    { source = "target/release/mousecurvectl", dest = "/usr/bin/mousecurvectl", mode = "755" },
+    { source = "target/release/mousecurve-engine", dest = "/usr/lib/udev/mousecurve-engine", mode = "755" },
+    { source = "../install/70-mousecurve.rules", dest = "/usr/lib/udev/rules.d/70-mousecurve.rules", mode = "644" },
+    { source = "../install/mousecurve-seat.service", dest = "/usr/lib/systemd/system/mousecurve-seat.service", mode = "644" },
+    { source = "../install/mousecurve-seat.path", dest = "/usr/lib/systemd/system/mousecurve-seat.path", mode = "644" },
+    { source = "../install/mousecurve.service", dest = "/usr/lib/systemd/user/mousecurve.service", mode = "644" },
+    { source = "../install/mousecurve.path", dest = "/usr/lib/systemd/user/mousecurve.path", mode = "644" },
+    { source = "../install/net.greinerpetter.mousecurve.desktop", dest = "/usr/share/applications/net.greinerpetter.mousecurve.desktop", mode = "644" },
+    { source = "../LICENSE", dest = "/usr/share/licenses/mousecurve/LICENSE", mode = "644", doc = true },
+    { source = "../install/completions/mousecurvectl.bash", dest = "/usr/share/bash-completion/completions/mousecurvectl", mode = "644" },
+    { source = "../install/completions/_mousecurvectl", dest = "/usr/share/zsh/site-functions/_mousecurvectl", mode = "644" },
+    { source = "../install/completions/mousecurvectl.fish", dest = "/usr/share/fish/vendor_completions.d/mousecurvectl.fish", mode = "644" },
+]
+# $1 is 1 on install and 2 on upgrade; attach-all replaces the program on mice already attached.
+post_install_script = """
+systemctl daemon-reload || :
+systemctl --global enable mousecurve.service mousecurve.path || :
+systemctl enable --now mousecurve-seat.path || :
+udevadm control --reload || :
+/usr/lib/udev/mousecurve-engine attach-all || :
+"""
+# $1 is 0 on removal and 1 when an upgrade replaces the package.
+pre_uninstall_script = """
+if [ "$1" -eq 0 ]; then
+    systemctl disable --now mousecurve-seat.path || :
+    systemctl --global disable mousecurve.service mousecurve.path || :
+    /usr/lib/udev/mousecurve-engine detach-all || :
+fi
+"""

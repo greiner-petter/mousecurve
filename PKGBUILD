@@ -32,5 +32,7 @@ package() {
   ln -s ../mousecurve.service ../mousecurve.path "$user/default.target.wants/"
   install -dm755 "$system/paths.target.wants"
   ln -s ../mousecurve-seat.path "$system/paths.target.wants/"
-  target/release/mousecurvectl share "$pkgdir/usr/share"
+  install -Dm644 install/completions/mousecurvectl.bash "$pkgdir/usr/share/bash-completion/completions/mousecurvectl"
+  install -Dm644 install/completions/_mousecurvectl -t "$pkgdir/usr/share/zsh/site-functions"
+  install -Dm644 install/completions/mousecurvectl.fish -t "$pkgdir/usr/share/fish/vendor_completions.d"
 }

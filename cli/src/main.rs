@@ -1,7 +1,7 @@
 mod commands {
     pub mod apply;
     pub mod check;
-    pub mod docs;
+    pub mod completions;
     pub mod import;
     pub mod speed;
     pub mod status;
@@ -11,7 +11,7 @@ mod commands {
 
 use clap::{Parser, Subcommand};
 use clap_complete::Shell;
-use commands::{apply, check, docs, import, speed, status, switch, watch};
+use commands::{apply, check, completions, import, speed, status, switch, watch};
 use mousecurve_core::config::Source;
 use std::path::PathBuf;
 
@@ -52,8 +52,6 @@ enum Command {
     ImportYeetmouse { file: PathBuf },
     #[command(about = "Print the completion script for a shell")]
     Completions { shell: Shell },
-    #[command(hide = true)]
-    Share { directory: PathBuf },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -68,7 +66,6 @@ fn main() -> anyhow::Result<()> {
         Command::Check { file } => check::run(file),
         Command::ImportRawaccel { file } => import::run(Source::RawAccel, &file),
         Command::ImportYeetmouse { file } => import::run(Source::YeetMouse, &file),
-        Command::Completions { shell } => docs::completions::<Arguments>(shell),
-        Command::Share { directory } => docs::share::<Arguments>(&directory),
+        Command::Completions { shell } => completions::run::<Arguments>(shell),
     }
 }

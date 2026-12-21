@@ -1,0 +1,7 @@
+#!/bin/sh
+set -e
+if [ "$1" = remove ]; then
+    systemctl disable --now mousecurve-seat.path || true
+    systemctl --global disable mousecurve.service mousecurve.path || true
+    /usr/lib/udev/mousecurve-engine detach-all || true
+fi

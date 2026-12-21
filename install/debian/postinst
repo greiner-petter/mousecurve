@@ -1,0 +1,9 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    systemctl daemon-reload || true
+    systemctl --global enable mousecurve.service mousecurve.path || true
+    systemctl enable --now mousecurve-seat.path || true
+    udevadm control --reload || true
+    /usr/lib/udev/mousecurve-engine attach-all || true
+fi
