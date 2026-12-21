@@ -47,15 +47,10 @@ fn show_problem(application: &adw::Application, title: &str, description: &str) 
 }
 
 fn open_window(application: &adw::Application) -> Option<Rc<Window>> {
-    let loaded = config::path().and_then(|path| Ok((Config::load(&path)?, path)));
-    match loaded {
-        Ok((config, path)) => Some(Window::new(application, path, config)),
+    match config::path() {
+        Ok(path) => Some(Window::new(application, path.clone(), Config::load(&path))),
         Err(error) => {
-            show_problem(
-                application,
-                "Your settings have a problem",
-                &format!("{error:#}\n\nFix or remove the file, then open mousecurve again."),
-            );
+            show_problem(application, "mousecurve can not find your settings", &format!("{error:#}"));
             None
         }
     }

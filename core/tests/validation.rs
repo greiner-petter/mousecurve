@@ -12,10 +12,7 @@ fn classic_exponent_must_exceed_one() {
         accel_x: AccelArgs { mode: Mode::Classic, exponent_classic: 1.0, ..AccelArgs::default() },
         ..Profile::default()
     };
-    assert_eq!(
-        validate_profile(&profile).unwrap_err().to_string(),
-        "horizontal curve: classic exponent must be greater than 1"
-    );
+    assert_eq!(validate_profile(&profile).unwrap_err().to_string(), "curve: power must be greater than 1");
 }
 
 #[test]
@@ -26,7 +23,7 @@ fn lookup_points_must_increase() {
     };
     assert_eq!(
         validate_profile(&profile).unwrap_err().to_string(),
-        "horizontal curve: lookup points must have positive, increasing speeds"
+        "curve: lookup points need positive speeds, each above the one before"
     );
 }
 
@@ -37,7 +34,7 @@ fn vertical_curve_is_checked_only_in_component_mode() {
     validate_profile(&whole).unwrap();
     let component =
         Profile { accel_y: broken, speed: SpeedArgs { whole: false, ..SpeedArgs::default() }, ..Profile::default() };
-    assert_eq!(validate_profile(&component).unwrap_err().to_string(), "vertical curve: smooth must be between 0 and 1");
+    assert_eq!(validate_profile(&component).unwrap_err().to_string(), "vertical: smoothness must be between 0 and 1");
 }
 
 #[test]
@@ -51,7 +48,7 @@ fn non_finite_numbers_are_rejected() {
 
 #[test]
 fn timing_range_must_be_ordered() {
-    let text = "[[mouse]]\nvendor = 1\nproduct = 2\ntime_min_ms = 5.0\ntime_max_ms = 1.0\n";
+    let text = "[[mouse]]\nid = \"0001:0002\"\nmin_time_ms = 5.0\nmax_time_ms = 1.0\n";
     let error = Config::parse(text).unwrap_err();
-    assert_eq!(format!("{error:#}"), "mouse 0001:0002: maximum time is less than minimum time");
+    assert_eq!(format!("{error:#}"), "mouse 0001:0002: max_time_ms is below min_time_ms");
 }

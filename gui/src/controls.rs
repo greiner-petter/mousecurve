@@ -19,6 +19,11 @@ impl Spec {
         format!("{value:.*}", self.digits as usize)
     }
 
+    pub fn round(&self, value: f64) -> f64 {
+        let scale = 10f64.powi(self.digits as i32);
+        (value * scale).round() / scale
+    }
+
     pub fn same(&self, a: f64, b: f64) -> bool {
         self.format(a) == self.format(b)
     }
@@ -56,6 +61,13 @@ pub fn spin_row(spec: &Spec, default: f64) -> adw::SpinRow {
     let target = row.clone();
     reset.connect_clicked(move |_| target.set_value(default));
     let spec = *spec;
+    // Stepping adds float noise, like 1.5 - 0.1 - 0.1 = 1.2999999999999998, which would end up in the file.
+    row.connect_value_notify(move |row| {
+        let rounded = spec.round(row.value());
+        if rounded != row.value() {
+            row.set_value(rounded);
+        }
+    });
     let shown = reset.clone();
     row.connect_value_notify(move |row| shown.set_visible(!spec.same(row.value(), default)));
     add_reset(&row, &reset);

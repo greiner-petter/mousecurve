@@ -1,7 +1,6 @@
 use crate::accel::Vec2;
 use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;
-use std::fmt;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -19,11 +18,13 @@ pub enum Mode {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
 pub enum CapMode {
+    #[serde(rename = "both")]
     InputOutput,
+    #[serde(rename = "speed")]
     Input,
     #[default]
+    #[serde(rename = "sensitivity")]
     Output,
 }
 
@@ -33,12 +34,12 @@ pub enum Axis {
     Y,
 }
 
-impl fmt::Display for Axis {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(match self {
-            Axis::X => "horizontal curve",
-            Axis::Y => "vertical curve",
-        })
+impl Axis {
+    pub fn table(self) -> &'static str {
+        match self {
+            Axis::X => "horizontal",
+            Axis::Y => "vertical",
+        }
     }
 }
 

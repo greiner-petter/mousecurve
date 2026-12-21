@@ -13,4 +13,4 @@ pub use pipeline::{DeviceTiming, Motion, Pipeline};
 pub use profile::{AccelArgs, Axis, CapMode, Mode, Profile, SpeedArgs};
 pub(crate) use smoothing::{INPUT_TREND_HALFLIFE, OUTPUT_TREND_HALFLIFE, coefficients};
 pub use validation::validate_profile;
-pub(crate) use validation::validate_timing;
+pub(crate) use validation::{non_finite, validate_timing};

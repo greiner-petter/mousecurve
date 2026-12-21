@@ -1,8 +1,9 @@
+mod file;
 mod rawaccel;
 mod yeetmouse;
 
-use crate::accel::{DeviceTiming, Profile, validate_profile, validate_timing};
-use anyhow::Context;
+use crate::accel::{DeviceTiming, Profile, non_finite, validate_profile, validate_timing};
+use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;
 use std::fs;
@@ -10,13 +11,15 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-#[derive(Clone, Debug, PartialEq, SmartDefault, Serialize, Deserialize)]
-#[serde(default)]
+pub use file::VERSION;
+
+#[derive(Clone, Debug, PartialEq, SmartDefault)]
 pub struct Config {
     #[default(true)]
     pub active: bool,
+    #[default("Default".to_owned())]
+    pub profile: String,
     pub curve: Profile,
-    #[serde(rename = "mouse", skip_serializing_if = "Vec::is_empty")]
     pub mice: Vec<MouseSettings>,
 }
 
@@ -28,14 +31,11 @@ pub struct MouseIdentity {
     pub product: u16,
 }
 
-#[derive(Clone, Debug, PartialEq, SmartDefault, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq, SmartDefault)]
 pub struct MouseSettings {
-    #[serde(flatten)]
     pub identity: MouseIdentity,
     #[default(true)]
     pub enabled: bool,
-    #[serde(flatten)]
     pub timing: DeviceTiming,
 }
 
@@ -82,8 +82,12 @@ pub fn path() -> anyhow::Result<PathBuf> {
 
 impl Config {
     pub fn parse(text: &str) -> anyhow::Result<Self> {
-        let config: Config = toml::from_str(text)?;
-        validate_profile(&config.curve).context("the curve")?;
+        let table: toml::Table = toml::from_str(text)?;
+        if let Some(path) = non_finite(&toml::Value::Table(table), "") {
+            bail!("{path} must be a finite number");
+        }
+        let config = toml::from_str::<file::File>(text)?.config()?;
+        validate_profile(&config.curve).with_context(|| format!("profiles.{}", config.profile))?;
         for mouse in &config.mice {
             let MouseIdentity { vendor, product, .. } = mouse.identity;
             validate_timing(&mouse.timing).with_context(|| format!("mouse {vendor:04x}:{product:04x}"))?;
@@ -100,9 +104,14 @@ impl Config {
         Self::parse(&text).with_context(|| format!("{} has a problem", path.display()))
     }
 
+    /// Only what differs from the defaults, and only the settings the chosen curves use.
+    pub fn text(&self) -> anyhow::Result<String> {
+        Ok(toml::to_string(&file::File::read(self))?)
+    }
+
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         validate_profile(&self.curve)?;
-        let text = toml::to_string(self)?;
+        let text = self.text()?;
         let directory = path.parent().context("the config file has no folder")?;
         let write = || -> io::Result<()> {
             fs::create_dir_all(directory)?;

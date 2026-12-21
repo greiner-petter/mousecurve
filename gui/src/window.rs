@@ -20,7 +20,10 @@ const SIDEBAR_WIDTH: i32 = 390;
 enum BannerAction {
     None,
     FlattenDesktop,
+    ShowFileProblem,
 }
+
+const EDITING_ACTIONS: [&str; 4] = ["reset-profile", "devices", "import-rawaccel", "import-yeetmouse"];
 
 pub struct Window {
     window: adw::ApplicationWindow,
@@ -34,6 +37,8 @@ pub struct Window {
     engine: RefCell<Engine>,
     apply_problem: RefCell<String>,
     curve_problem: RefCell<String>,
+    file_problem: RefCell<Option<String>>,
+    problem_dialog: RefCell<Option<adw::AlertDialog>>,
     desktop: Desktop,
     desktop_accelerates: Cell<bool>,
     kernel_driver: Cell<Option<&'static str>>,
@@ -43,7 +48,12 @@ pub struct Window {
 }
 
 impl Window {
-    pub fn new(application: &adw::Application, path: std::path::PathBuf, config: Config) -> Rc<Self> {
+    /// A file that does not load leaves the defaults showing and nothing saved, so the file stays as it is.
+    pub fn new(application: &adw::Application, path: std::path::PathBuf, loaded: anyhow::Result<Config>) -> Rc<Self> {
+        let (config, file_problem) = match loaded {
+            Ok(config) => (config, None),
+            Err(error) => (Config::default(), Some(problem_details(&error))),
+        };
         let saved = RefCell::new(config.clone());
         let config = Rc::new(RefCell::new(config));
         let window = Rc::new_cyclic(|weak: &std::rc::Weak<Window>| {
@@ -80,6 +90,8 @@ impl Window {
                 engine: RefCell::new(Engine::Unknown),
                 apply_problem: RefCell::new(String::new()),
                 curve_problem: RefCell::new(String::new()),
+                file_problem: RefCell::new(None),
+                problem_dialog: RefCell::new(None),
                 desktop: Desktop::detect(),
                 desktop_accelerates: Cell::new(false),
                 kernel_driver: Cell::new(None),
@@ -88,6 +100,7 @@ impl Window {
         });
         window.build(application);
         window.show_curve();
+        window.set_file_problem(file_problem);
         window.watch_files();
         link::follow(
             weak!(&window, |window, engine| {
@@ -235,6 +248,9 @@ impl Window {
     }
 
     fn write(&self) {
+        if self.file_problem.borrow().is_some() {
+            return;
+        }
         let mut config = self.config.borrow().clone();
         if validate_profile(&config.curve).is_err() {
             config.curve = self.saved.borrow().curve.clone();
@@ -252,6 +268,9 @@ impl Window {
     }
 
     fn apply(&self, config: &Config) {
+        if self.file_problem.borrow().is_some() {
+            return;
+        }
         let problem = engine::apply(config).err().map(|error| format!("{error:#}")).unwrap_or_default();
         if *self.apply_problem.borrow() != problem {
             *self.apply_problem.borrow_mut() = problem;
@@ -270,8 +289,10 @@ impl Window {
 
     fn show_active(&self) {
         let active = self.config.borrow().active;
+        let readable = self.file_problem.borrow().is_none();
         self.editor.set_active(active);
-        self.graph.widget().set_sensitive(active);
+        self.editor.widget().set_sensitive(readable);
+        self.graph.widget().set_sensitive(active && readable);
         self.graph.redraw();
     }
 
@@ -323,8 +344,36 @@ impl Window {
         }
     }
 
+    fn set_file_problem(&self, problem: Option<String>) {
+        let readable = problem.is_none();
+        *self.file_problem.borrow_mut() = problem;
+        let dialog = if readable { self.problem_dialog.take() } else { None };
+        if let Some(dialog) = dialog {
+            dialog.force_close();
+        }
+        for name in EDITING_ACTIONS {
+            if let Some(action) = self.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
+                action.set_enabled(readable);
+            }
+        }
+        self.show_active();
+        self.update_banner();
+    }
+
     fn file_changed(&self) {
-        let Ok(config) = Config::load(&self.path) else { return };
+        let config = match Config::load(&self.path) {
+            Ok(config) => config,
+            Err(error) => {
+                if self.pending_save.borrow().is_none() {
+                    self.set_file_problem(Some(problem_details(&error)));
+                }
+                return;
+            }
+        };
+        if self.file_problem.borrow().is_some() {
+            self.use_loaded(config);
+            return;
+        }
         if self.pending_save.borrow().is_some() {
             if config.active != self.config.borrow().active {
                 self.config.borrow_mut().active = config.active;
@@ -333,10 +382,80 @@ impl Window {
             }
             return;
         }
-        if config != *self.saved.borrow() {
-            *self.saved.borrow_mut() = config.clone();
-            *self.config.borrow_mut() = config;
-            self.show_curve();
+        // The file holds only the chosen curves' settings; comparing files keeps the others this session set.
+        if config.text().ok() != self.saved.borrow().text().ok() {
+            self.use_loaded(config);
+        }
+    }
+
+    fn use_loaded(&self, config: Config) {
+        *self.saved.borrow_mut() = config.clone();
+        *self.config.borrow_mut() = config;
+        self.set_file_problem(None);
+        self.show_curve();
+    }
+
+    fn show_file_problem(self: &Rc<Self>) {
+        let Some(problem) = self.file_problem.borrow().clone() else { return };
+        let details = gtk::Label::builder()
+            .label(&problem)
+            .wrap(true)
+            .wrap_mode(gtk::pango::WrapMode::WordChar)
+            .xalign(0.0)
+            .selectable(true)
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(12)
+            .margin_end(12)
+            .css_classes(["monospace"])
+            .build();
+        let card = gtk::Box::builder().css_classes(["card"]).build();
+        card.append(&details);
+        let backup = backup_path(&self.path);
+        let dialog = adw::AlertDialog::builder()
+            .heading("Settings File Problem")
+            .body(format!(
+                "Until {} is fixed, mousecurve shows the defaults and saves nothing. Start Over sets the file aside \
+                 as {}.",
+                home_relative(&self.path),
+                backup.file_name().unwrap_or_default().to_string_lossy()
+            ))
+            .extra_child(&card)
+            .close_response("close")
+            .build();
+        dialog.add_responses(&[("close", "_Close"), ("open", "_Open File"), ("start-over", "_Start Over")]);
+        dialog.set_response_appearance("start-over", adw::ResponseAppearance::Destructive);
+        dialog.connect_response(
+            None,
+            weak!(self, |window, _, response| {
+                match response {
+                    "open" => window.open_file(),
+                    "start-over" => window.start_over(),
+                    _ => {}
+                }
+            }),
+        );
+        dialog.connect_closed(weak!(self, |window, _| {
+            window.problem_dialog.take();
+        }));
+        dialog.present(Some(&self.window));
+        self.problem_dialog.replace(Some(dialog));
+    }
+
+    fn open_file(&self) {
+        let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(&self.path)));
+        let toasts = self.toasts.clone();
+        launcher.launch(Some(&self.window), gio::Cancellable::NONE, move |result| {
+            if let Err(error) = result {
+                toasts.add_toast(adw::Toast::new(&format!("Could not open the file: {error}")));
+            }
+        });
+    }
+
+    fn start_over(&self) {
+        match std::fs::rename(&self.path, backup_path(&self.path)) {
+            Ok(()) => self.use_loaded(Config::default()),
+            Err(error) => self.toast(&format!("Could not set the file aside: {error}")),
         }
     }
 
@@ -355,6 +474,13 @@ impl Window {
 
     fn banner(&self) -> (String, &'static str, BannerAction) {
         let plain = |title: String| (title, "", BannerAction::None);
+        if self.file_problem.borrow().is_some() {
+            return (
+                "The settings file has a problem, so changes are not saved".into(),
+                "_Show More",
+                BannerAction::ShowFileProblem,
+            );
+        }
         match &*self.engine.borrow() {
             Engine::Unsupported => {
                 return plain("This kernel lacks HID-BPF; mousecurve needs Linux 6.11 or newer".into());
@@ -388,8 +514,9 @@ impl Window {
         self.banner_action.set(action);
     }
 
-    fn banner_clicked(&self) {
+    fn banner_clicked(self: &Rc<Self>) {
         match self.banner_action.get() {
+            BannerAction::ShowFileProblem => self.show_file_problem(),
             BannerAction::FlattenDesktop => match self.desktop.make_flat() {
                 Ok(()) => {
                     self.desktop_accelerates.set(self.desktop.accelerates());
@@ -461,5 +588,24 @@ impl Window {
             &["Raw Accel https://github.com/RawAccelOfficial/rawaccel"],
         );
         about.present(Some(&self.window));
+    }
+}
+
+/// The cause alone; the dialog already names the file.
+fn problem_details(error: &anyhow::Error) -> String {
+    let causes: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
+    if causes.is_empty() { error.to_string() } else { causes.join(": ") }
+}
+
+fn backup_path(path: &std::path::Path) -> std::path::PathBuf {
+    let mut name = path.file_name().unwrap_or_default().to_owned();
+    name.push(".bak");
+    path.with_file_name(name)
+}
+
+fn home_relative(path: &std::path::Path) -> String {
+    match std::env::var_os("HOME").and_then(|home| path.strip_prefix(home).ok()) {
+        Some(rest) => format!("~/{}", rest.display()),
+        None => path.display().to_string(),
     }
 }
