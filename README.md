@@ -1,0 +1,137 @@
+# mousecurve
+
+Mouse acceleration for Linux with the curves of [Raw Accel](https://github.com/RawAccelOfficial/rawaccel), running inside the kernel through [HID-BPF](https://docs.kernel.org/hid/hid-bpf.html).
+
+- **No kernel module, no daemon, no virtual mouse.** A small HID-BPF program rewrites each report of your mouse before the rest of the system sees it, so games and desktops get the accelerated movement directly. Nothing has to keep running in the background.
+- **Raw Accel's curves and options:** Classic, Natural, Synchronous, Power, Jump, Lookup and Motivity; gain or sensitivity mode; caps; separate horizontal and vertical curves; smoothing; direction ratios, rotation and angle snapping; speed limits and anisotropy. The curve math is ported from Raw Accel.
+- **Imports** Raw Accel `settings.json` and YeetMouse `yeetmouse.conf`.
+- **Per mouse:** DPI and polling rate, or leave a mouse as your desktop sets it.
+- **Per user:** each user has their own curve, and it follows whoever is at the computer.
+- **Anti-cheat friendly:** without a kernel module, it works with Easy Anti-Cheat on Linux. It was tested with Fortnite; that is not a promise for every game.
+
+mousecurve is a prerelease. Expect rough edges, and changes to the settings file before 1.0.
+
+## Requirements
+
+- Linux 6.11 or newer, built with HID-BPF (`CONFIG_HID_BPF`). Arch and Fedora kernels have it. After installing, `mousecurvectl status` tells you if yours does not.
+- systemd.
+- To build: Rust 1.89 or newer, clang, libbpf, GTK 4.14 or newer and libadwaita 1.7 or newer.
+
+## Install
+
+### Arch Linux
+
+```sh
+git clone https://github.com/greiner-petter/mousecurve.git
+cd mousecurve
+makepkg -si
+```
+
+To update, run `git pull` and `makepkg -si` again. To remove it: `sudo pacman -R mousecurve`.
+
+Debian, Ubuntu and Fedora can build a `.deb` or `.rpm` from source. These are experimental: nobody has tried them on those distributions yet, and reports are welcome.
+
+<details>
+<summary>Debian and Ubuntu (experimental)</summary>
+
+Needs Debian 13 or Ubuntu 25.04 or newer, for libadwaita 1.7.
+
+```sh
+sudo apt install build-essential clang pkg-config libbpf-dev libelf-dev zlib1g-dev libsystemd-dev libgtk-4-dev libadwaita-1-dev
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+cargo install cargo-deb
+
+git clone https://github.com/greiner-petter/mousecurve.git
+cd mousecurve
+cargo deb
+sudo apt install ./target/debian/mousecurve_*.deb
+```
+
+Debian's own Rust is too old, hence rustup. To remove it: `sudo apt remove mousecurve`.
+
+</details>
+
+<details>
+<summary>Fedora (experimental)</summary>
+
+
+Needs Fedora 42 or newer. SELinux may stop the program from loading; if `mousecurvectl status` says no mouse is attached, look for `avc: denied` in `journalctl -b`.
+
+```sh
+sudo dnf install cargo rust clang pkgconf-pkg-config libbpf-devel elfutils-libelf-devel zlib-ng-compat-devel systemd-devel gtk4-devel libadwaita-devel rpm-build
+cargo install cargo-generate-rpm
+
+git clone https://github.com/greiner-petter/mousecurve.git
+cd mousecurve
+cargo build --release && cargo generate-rpm -p gui
+sudo dnf install ./target/generate-rpm/mousecurve-*.rpm
+```
+
+To remove it: `sudo dnf remove mousecurve`.
+
+</details>
+
+### After installing
+
+Mice that are already plugged in get the curve right away. Log out and back in once, so your session also re-applies the curve whenever the settings file changes.
+
+Turn off your desktop's own pointer acceleration (a flat profile), or the two stack up. On GNOME, the app offers to do it for you.
+
+## Use
+
+Open **mousecurve** from your app menu. Changes apply as you make them, and the graph shows your mouse's current speed on the curve.
+
+`mousecurvectl` does the same from a terminal:
+
+| Command | What it does |
+| --- | --- |
+| `mousecurvectl status` | Show whether acceleration is on and which mice have it |
+| `mousecurvectl on`, `off`, `toggle` | Switch acceleration; mice keep moving either way |
+| `mousecurvectl apply` | Apply the settings file to every mouse |
+| `mousecurvectl check [file]` | Check a settings file for mistakes |
+| `mousecurvectl import-rawaccel <file>` | Take the curve from a Raw Accel `settings.json` |
+| `mousecurvectl import-yeetmouse <file>` | Take the curve from a YeetMouse `yeetmouse.conf` |
+| `mousecurvectl speed` | Print your mouse's speed while it moves |
+| `mousecurvectl watch --format waybar` | Print the state whenever it changes, for status bars (`text`, `json` or `waybar`) |
+
+## Settings
+
+Your settings live in `~/.config/mousecurve/config.toml`. The app writes it, but it is meant to be readable and editable by hand. Only what differs from the defaults is written:
+
+```toml
+version = 1
+
+[profiles.Default]
+sensitivity = 1.2
+
+[profiles.Default.curve]
+type = "synchronous"
+sync_speed = 8.0
+
+[[mouse]]
+id = "046d:c094"
+name = "Logitech G Pro X Superlight"
+dpi = 1600
+```
+
+A misspelled or unknown setting is an error that names the line, rather than being ignored. `mousecurvectl check` shows it, and so does the app.
+
+## How it works
+
+1. When a mouse appears, udev runs `mousecurve-engine` as root. It reads the mouse's report layout, loads a HID-BPF program for that mouse and pins its maps under `/sys/fs/bpf/mousecurve`, readable and writable only by the user at the computer.
+2. The engine then starts that user's `mousecurve.service`, which runs `mousecurvectl apply`. It turns your settings into a sensitivity table, checked and computed outside the kernel, and writes it into the mouse's map.
+3. For every report, the kernel program measures the speed, looks up the sensitivity and rewrites the movement. It is integer math only and costs well under a microsecond per report.
+4. Saving settings re-applies them through `mousecurve.path`. When another user takes over the computer, `mousecurve-seat.path` hands the mice to them and applies their curve.
+
+## Troubleshooting
+
+- `mousecurvectl status` says what is wrong: no HID-BPF in the kernel, no mouse attached, or a problem with the settings file.
+- If no mouse is attached, reconnect it, or attach every mouse by hand and read the output:
+
+  ```sh
+  sudo /usr/lib/udev/mousecurve-engine attach-all
+  ```
+
+## License
+
+MIT. The curve math is ported from [Raw Accel](https://github.com/RawAccelOfficial/rawaccel).
