@@ -21,6 +21,14 @@ impl View {
         (View::Gain, "Gain", "How much the pointer speeds up when your hand speeds up"),
     ];
 
+    fn name(self) -> &'static str {
+        match self {
+            View::Sensitivity => "sensitivity",
+            View::Velocity => "velocity",
+            View::Gain => "gain",
+        }
+    }
+
     fn label(self) -> &'static str {
         View::ALL.iter().find(|(view, ..)| *view == self).map_or("", |(_, label, _)| label)
     }
@@ -188,7 +196,11 @@ impl Graph {
     pub fn new(config: Rc<RefCell<Config>>) -> Rc<Self> {
         let area = gtk::DrawingArea::builder().content_height(SIDE_BY_SIDE_HEIGHT).hexpand(true).vexpand(true).build();
         area.add_css_class("accent");
-        let switcher = gtk::Box::builder().css_classes(["segmented"]).valign(gtk::Align::Center).build();
+        let switcher = adw::ToggleGroup::builder().valign(gtk::Align::Center).build();
+        for (view, label, tooltip) in View::ALL {
+            switcher.add(adw::Toggle::builder().name(view.name()).label(label).tooltip(tooltip).build());
+        }
+        switcher.set_active_name(Some(View::Sensitivity.name()));
         let reset_zoom = gtk::Button::builder()
             .label("Fit")
             .tooltip_text("Fit the graph to the curve again")
@@ -248,25 +260,14 @@ impl Graph {
             stacked: Cell::new(false),
         });
 
-        let mut first: Option<gtk::ToggleButton> = None;
-        for (view, label, tooltip) in View::ALL {
-            let button = gtk::ToggleButton::builder().label(label).tooltip_text(tooltip).build();
-            button.set_active(view == View::Sensitivity);
-            if let Some(first) = &first {
-                button.set_group(Some(first));
-            } else {
-                first = Some(button.clone());
+        switcher.connect_active_name_notify(weak!(&graph, |graph, switcher| {
+            let name = switcher.active_name();
+            if let Some(&(view, ..)) = View::ALL.iter().find(|(view, ..)| Some(view.name()) == name.as_deref()) {
+                graph.view.set(view);
+                graph.fit();
+                graph.update_readout();
             }
-            let weak = Rc::downgrade(&graph);
-            button.connect_toggled(move |button| {
-                if let (true, Some(graph)) = (button.is_active(), weak.upgrade()) {
-                    graph.view.set(view);
-                    graph.fit();
-                    graph.update_readout();
-                }
-            });
-            switcher.append(&button);
-        }
+        }));
         graph.reset_zoom.connect_clicked(weak!(&graph, |graph, _| {
             graph.fit();
         }));
@@ -527,6 +528,7 @@ impl Graph {
         let foreground = rgb(&area.parent().map_or_else(|| area.color(), |parent| parent.color()));
         let accent = rgb(&area.color());
         let separate = profile.curve_axes().len() > 1;
+        let dimmed = area.state_flags().contains(gtk::StateFlags::INSENSITIVE);
         // The card's color in the dark and the light style.
         let surface = if adw::StyleManager::default().is_dark() { (0.21, 0.21, 0.21) } else { (1.0, 1.0, 1.0) };
         self.draw_grid(area, cr, &plot, foreground);
@@ -555,7 +557,7 @@ impl Graph {
                 .map(|(speed, value)| plot.point(speed, value))
                 .collect();
             let Some(&(first_x, _)) = points.first() else { continue };
-            let (r, g, b) = curve_color(axis, separate, accent);
+            let (r, g, b) = if dimmed { foreground } else { curve_color(axis, separate, accent) };
             let trace = |cr: &Context| {
                 for (index, &(x, y)) in points.iter().enumerate() {
                     if index == 0 { cr.move_to(x, y) } else { cr.line_to(x, y) }
@@ -599,7 +601,7 @@ impl Graph {
                 cr.set_dash(&[], 0.0);
             }
             for (axis, value) in points {
-                let (r, g, b) = curve_color(axis, separate, accent);
+                let (r, g, b) = if dimmed { foreground } else { curve_color(axis, separate, accent) };
                 let (x, y) = plot.point(speed, value);
                 let (sr, sg, sb) = surface;
                 cr.set_source_rgba(sr, sg, sb, opacity);

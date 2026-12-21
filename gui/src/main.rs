@@ -63,7 +63,6 @@ fn open_window(application: &adw::Application) -> Option<Rc<Window>> {
 
 fn main() {
     let application = adw::Application::builder().application_id(APPLICATION_ID).build();
-    application.connect_startup(|_| controls::install_css());
     let window: Rc<RefCell<Option<Rc<Window>>>> = Rc::default();
     application.connect_activate(move |application| {
         if window.borrow().is_none() {

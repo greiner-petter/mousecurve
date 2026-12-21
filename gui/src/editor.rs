@@ -1,5 +1,4 @@
-use super::controls::{self, ChoiceRow, NavRow, SliderRow, Spec, SwitchRow, TextRow};
-use super::info::Info;
+use super::controls::{Spec, combo_row, info, spin_row, switch_row};
 use adw::prelude::*;
 use mousecurve_core::accel::{AccelArgs, CapMode, Mode, Profile};
 use mousecurve_core::config::Config;
@@ -7,26 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 type Changed = Rc<dyn Fn()>;
-
-const SECTION_GAP: i32 = 20;
-
-struct CurveField {
-    slider: Rc<SliderRow>,
-    read: fn(&AccelArgs) -> f64,
-    write: fn(&mut AccelArgs, f64),
-    shown: fn(&AccelArgs) -> bool,
-}
-
-struct ProfileField {
-    slider: Rc<SliderRow>,
-    name: &'static str,
-    read: fn(&Profile) -> f64,
-    write: fn(&mut Profile, f64),
-}
-
-fn has_cap(args: &AccelArgs) -> bool {
-    matches!(args.mode, Mode::Classic | Mode::Power)
-}
+type ActiveChanged = Rc<dyn Fn(bool)>;
 
 const MODES: [(Mode, &str, &str); 8] = [
     (Mode::NoAccel, "Off", "The pointer moves at the same rate as your hand, however fast you move."),
@@ -39,9 +19,10 @@ const MODES: [(Mode, &str, &str); 8] = [
     (Mode::Motivity, "Motivity", "The older form of Synchronous, with its original settings."),
 ];
 
-fn mode_description(mode: Mode) -> &'static str {
-    MODES.iter().find(|(m, ..)| *m == mode).map_or("", |(.., description)| description)
-}
+const CAP_MODES: [(CapMode, &str); 3] =
+    [(CapMode::Output, "Sensitivity"), (CapMode::Input, "Speed"), (CapMode::InputOutput, "Both")];
+
+const AXES: [&str; 3] = ["horizontal", "linked", "vertical"];
 
 fn mode_shape(mode: Mode, t: f64) -> f64 {
     match mode {
@@ -89,350 +70,16 @@ fn mode_thumbnail(mode: Mode) -> gtk::DrawingArea {
     area
 }
 
-const CAP_MODES: [CapMode; 3] = [CapMode::Output, CapMode::Input, CapMode::InputOutput];
-
-fn cap_mode_label(mode: CapMode) -> &'static str {
-    match mode {
-        CapMode::Output => "Sensitivity",
-        CapMode::Input => "Speed",
-        CapMode::InputOutput => "Both",
-    }
-}
-
-impl CurveField {
-    fn new(
-        spec: Spec,
-        read: fn(&AccelArgs) -> f64,
-        write: fn(&mut AccelArgs, f64),
-        shown: fn(&AccelArgs) -> bool,
-    ) -> Self {
-        Self { slider: SliderRow::new(spec, read(&AccelArgs::default())), read, write, shown }
-    }
-}
-
-macro_rules! curve {
-    ($spec:expr, $($path:ident).+, $shown:expr $(,)?) => {
-        CurveField::new($spec, |a| a.$($path).+, |a, v| a.$($path).+ = v, $shown)
-    };
-}
-
-macro_rules! profile {
-    ($spec:expr, $($path:ident).+, $name:expr $(,)?) => {
-        ProfileField::new($spec, |p| p.$($path).+, |p, v| p.$($path).+ = v, $name)
-    };
-}
-
-fn curve_fields() -> Vec<CurveField> {
-    vec![
-        curve!(
-            Spec::new("Acceleration", "How quickly sensitivity rises with speed.", (0.0005, 1.0), (0.0, 10.0))
-                .log()
-                .digits(4),
-            acceleration,
-            |a| a.mode == Mode::Classic,
-        ),
-        curve!(
-            Spec::new(
-                "Power",
-                "The shape of the rise. 2 is a straight line, higher bends upward.",
-                (1.0, 5.0),
-                (1.0, 10.0),
-            ),
-            exponent_classic,
-            |a| a.mode == Mode::Classic,
-        ),
-        curve!(
-            Spec::new("Scale", "Higher reaches high sensitivity at lower speeds.", (0.01, 10.0), (0.0, 100.0))
-                .log()
-                .digits(3),
-            scale,
-            |a| a.mode == Mode::Power,
-        ),
-        curve!(
-            Spec::new("Exponent", "How strongly speed raises sensitivity.", (0.0, 1.0), (0.0, 1.0)).digits(3),
-            exponent_power,
-            |a| a.mode == Mode::Power,
-        ),
-        curve!(
-            Spec::new("Decay Rate", "How quickly sensitivity approaches the limit.", (0.005, 2.0), (0.0, 10.0))
-                .log()
-                .digits(3),
-            decay_rate,
-            |a| a.mode == Mode::Natural,
-        ),
-        curve!(
-            Spec::new("Gamma", "How sharply sensitivity changes around the sync speed.", (0.1, 10.0), (0.0, 10.0))
-                .log(),
-            gamma,
-            |a| a.mode == Mode::Synchronous,
-        ),
-        curve!(
-            Spec::new("Smoothness", "0 is a hard step, 1 is fully gradual.", (0.0, 1.0), (0.0, 1.0)),
-            smooth,
-            |a| matches!(a.mode, Mode::Jump | Mode::Synchronous),
-        ),
-        curve!(
-            Spec::new(
-                "Growth Rate",
-                "How sharply sensitivity changes around the midpoint.",
-                (-5.0, 5.0),
-                (-10.0, 10.0),
-            ),
-            growth_rate,
-            |a| a.mode == Mode::Motivity,
-        ),
-        curve!(
-            Spec::new(
-                "Motivity",
-                "The ratio between the highest and the lowest sensitivity.",
-                (1.0, 10.0),
-                (1.0, 100.0),
-            )
-            .log(),
-            motivity,
-            |a| matches!(a.mode, Mode::Synchronous | Mode::Motivity),
-        ),
-        curve!(
-            Spec::new(
-                "Sync Speed",
-                "The speed where sensitivity is 1×, in counts per millisecond.",
-                (0.5, 100.0),
-                (0.0, 1000.0),
-            )
-            .log()
-            .digits(1),
-            sync_speed,
-            |a| a.mode == Mode::Synchronous,
-        ),
-        curve!(
-            Spec::new(
-                "Midpoint",
-                "The speed where sensitivity is 1×, in counts per millisecond.",
-                (0.5, 100.0),
-                (0.01, 1000.0),
-            )
-            .log()
-            .digits(1),
-            midpoint,
-            |a| a.mode == Mode::Motivity,
-        ),
-        curve!(
-            Spec::new(
-                "Jump Speed",
-                "Where sensitivity switches, in counts per millisecond.",
-                (0.5, 100.0),
-                (0.0, 1000.0),
-            )
-            .log()
-            .digits(1),
-            cap.x,
-            |a| a.mode == Mode::Jump,
-        ),
-        curve!(
-            Spec::new("Jump Sensitivity", "The sensitivity above the jump speed.", (0.1, 10.0), (0.0, 100.0)).log(),
-            cap.y,
-            |a| a.mode == Mode::Jump,
-        ),
-        curve!(
-            Spec::new(
-                "Speed Offset",
-                "Below this speed nothing accelerates. In counts per millisecond.",
-                (0.0, 50.0),
-                (0.0, 1000.0),
-            )
-            .digits(1),
-            input_offset,
-            |a| matches!(a.mode, Mode::Classic | Mode::Natural),
-        ),
-        curve!(Spec::new("Limit", "The highest sensitivity.", (1.0, 5.0), (1.0, 100.0)), limit, |a| a.mode
-            == Mode::Natural,),
-        curve!(
-            Spec::new("Sensitivity Offset", "Added to the sensitivity at every speed.", (0.0, 5.0), (0.0, 100.0)),
-            output_offset,
-            |a| a.mode == Mode::Power,
-        ),
-        curve!(
-            Spec::new(
-                "Cap Speed",
-                "The speed where the curve stops rising, in counts per millisecond.",
-                (0.5, 200.0),
-                (0.0, 1000.0),
-            )
-            .log()
-            .digits(1),
-            cap.x,
-            |a| has_cap(a) && a.cap_mode != CapMode::Output,
-        ),
-        curve!(
-            Spec::new("Cap Sensitivity", "The highest sensitivity. 0 means no cap.", (0.0, 5.0), (0.0, 100.0)),
-            cap.y,
-            |a| has_cap(a) && a.cap_mode != CapMode::Input,
-        ),
-    ]
-}
-
-impl ProfileField {
-    fn new(spec: Spec, read: fn(&Profile) -> f64, write: fn(&mut Profile, f64), name: &'static str) -> Self {
-        Self { slider: SliderRow::new(spec, read(&Profile::default())), name, read, write }
-    }
-}
-
-struct Page {
-    title: &'static str,
-    unchanged: &'static str,
-    shared_only: bool,
-    sections: Vec<(Option<&'static str>, Vec<ProfileField>)>,
-}
-
-impl Page {
-    fn fields(&self) -> impl Iterator<Item = &ProfileField> {
-        self.sections.iter().flat_map(|(_, fields)| fields)
-    }
-}
-
-fn pages() -> Vec<Page> {
-    let ratio = |title, info| Spec::new(title, info, (0.25, 4.0), (0.01, 100.0)).log().unit("×");
-    let smoothing = |title, info| Spec::new(title, info, (0.0, 100.0), (0.0, 1000.0)).digits(1).unit(" ms");
-    let weight = |title, info, low| Spec::new(title, info, (0.25, 4.0), (low, 100.0)).log().unit("×");
-    let balance = vec![
-        profile!(ratio("Vertical", "Vertical sensitivity relative to horizontal."), yx_ratio, "Vertical"),
-        profile!(
-            ratio("Left vs. Right", "Sensitivity when moving left, relative to right."),
-            lr_ratio,
-            "Left vs. right"
-        ),
-        profile!(ratio("Up vs. Down", "Sensitivity when moving up, relative to down."), ud_ratio, "Up vs. down"),
-    ];
-    let angle = vec![
-        profile!(
-            Spec::new("Rotation", "Turns all movement. Corrects a tilted grip.", (-30.0, 30.0), (-180.0, 180.0))
-                .digits(1)
-                .unit("°"),
-            rotation_degrees,
-            "Rotation",
-        ),
-        profile!(
-            Spec::new(
-                "Angle Snapping",
-                "Movement within this many degrees of an axis snaps to it.",
-                (0.0, 45.0),
-                (0.0, 45.0)
-            )
-            .digits(1)
-            .unit("°"),
-            snap_degrees,
-            "Angle snapping",
-        ),
-    ];
-    let smooth = vec![
-        profile!(
-            smoothing("Speed", "Averages speed over time, as a half-life. 0 is off."),
-            speed.input_smooth_halflife,
-            "Speed",
-        ),
-        profile!(
-            smoothing("Sensitivity", "Smooths changes in sensitivity, as a half-life. 0 is off."),
-            speed.scale_smooth_halflife,
-            "Sensitivity",
-        ),
-        profile!(
-            smoothing("Pointer", "Smooths the pointer's movement, as a half-life. 0 is off."),
-            speed.output_smooth_halflife,
-            "Pointer",
-        ),
-    ];
-    let limits = vec![
-        profile!(
-            Spec::new(
-                "Minimum",
-                "Slower movement counts as this speed, in counts per millisecond. Applies together with a maximum.",
-                (0.0, 50.0),
-                (0.0, 1000.0),
-            )
-            .digits(1),
-            speed_min,
-            "Minimum",
-        ),
-        profile!(
-            Spec::new(
-                "Maximum",
-                "Faster movement counts as this speed, in counts per millisecond. 0 is off.",
-                (0.0, 200.0),
-                (0.0, 1000.0)
-            )
-            .digits(1),
-            speed_max,
-            "Maximum",
-        ),
-    ];
-    let speed_weights = vec![
-        profile!(weight("Horizontal", "How much horizontal motion counts toward speed.", 0.01), domain_weights.x, "Horizontal speed"),
-        profile!(weight("Vertical", "How much vertical motion counts toward speed.", 0.01), domain_weights.y, "Vertical speed"),
-        profile!(
-            Spec::new(
-                "Distance Norm",
-                "How horizontal and vertical motion combine into speed. 2 is straight-line distance, higher favors the faster axis.",
-                (1.0, 8.0),
-                (0.1, 64.0),
-            )
-            .digits(1),
-            speed.lp_norm,
-            "Distance norm",
-        ),
-    ];
-    let acceleration = vec![
-        profile!(
-            weight("Horizontal", "How much acceleration horizontal motion gets.", 0.0),
-            range_weights.x,
-            "Horizontal acceleration"
-        ),
-        profile!(
-            weight("Vertical", "How much acceleration vertical motion gets.", 0.0),
-            range_weights.y,
-            "Vertical acceleration"
-        ),
-    ];
-    let page = |title, unchanged, shared_only, sections| Page { title, unchanged, shared_only, sections };
-    vec![
-        page("Direction", "Default", false, vec![(Some("Balance"), balance), (Some("Angle"), angle)]),
-        page("Smoothing", "Off", false, vec![(None, smooth)]),
-        page("Speed Limits", "None", false, vec![(None, limits)]),
-        page("Anisotropy", "Default", true, vec![(Some("Speed"), speed_weights), (Some("Acceleration"), acceleration)]),
-    ]
-}
-
-fn lookup_text(points: &[[f64; 2]]) -> String {
-    points.iter().map(|[x, y]| format!("{x},{y}")).collect::<Vec<_>>().join("; ")
-}
-
-fn parse_lookup(text: &str) -> Option<Vec<[f64; 2]>> {
-    text.split(';')
-        .map(str::trim)
-        .filter(|pair| !pair.is_empty())
-        .map(|pair| {
-            let (x, y) = pair.split_once(',')?;
-            Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
-        })
-        .collect()
-}
-
-fn axis_button(name: &str, class: &str) -> gtk::ToggleButton {
-    let content = gtk::Box::builder().spacing(7).halign(gtk::Align::Center).build();
-    content.append(&gtk::Label::builder().label("●").css_classes(["curve-dot", class]).build());
-    content.append(&gtk::Label::new(Some(name)));
-    gtk::ToggleButton::builder().child(&content).hexpand(true).build()
-}
-
-fn link_icon() -> gtk::DrawingArea {
+/// Two chain links, apart when the curves are separate.
+fn link_icon(linked: Rc<Cell<bool>>) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder().content_width(16).content_height(16).build();
-    area.set_draw_func(|area, cr, width, height| {
-        let linked = area.parent().and_downcast::<gtk::ToggleButton>().is_some_and(|button| button.is_active());
+    area.set_draw_func(move |area, cr, width, height| {
         cr.set_source_color(&area.color());
         cr.translate(f64::from(width) / 2.0, f64::from(height) / 2.0);
         cr.rotate(-std::f64::consts::FRAC_PI_4);
         cr.set_line_width(1.7);
         let (length, thickness) = (8.0, 5.0);
-        let offset = if linked { 3.0 } else { 5.0 };
+        let offset = if linked.get() { 3.0 } else { 5.0 };
         for center in [-offset, offset] {
             let (left, right) = (center - length / 2.0 + thickness / 2.0, center + length / 2.0 - thickness / 2.0);
             let radius = thickness / 2.0;
@@ -446,241 +93,424 @@ fn link_icon() -> gtk::DrawingArea {
     area
 }
 
-fn column() -> gtk::Box {
-    gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(SECTION_GAP)
-        .margin_top(12)
-        .margin_bottom(18)
-        .margin_start(6)
-        .margin_end(12)
-        .build()
+fn has_cap(args: &AccelArgs) -> bool {
+    matches!(args.mode, Mode::Classic | Mode::Power)
 }
 
-fn scrolled(child: &impl IsA<gtk::Widget>) -> gtk::ScrolledWindow {
-    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vexpand(true).child(child).build()
+struct Field<T> {
+    spec: Spec,
+    row: adw::SpinRow,
+    read: fn(&T) -> f64,
+    write: fn(&mut T, f64),
 }
 
-fn build_page(page: &Page) -> adw::NavigationPage {
-    let content = column();
-    let back = gtk::Button::builder()
-        .action_name("navigation.pop")
-        .halign(gtk::Align::Start)
-        .css_classes(["flat", "back-button"])
-        .build();
-    let label = gtk::Box::builder().spacing(8).build();
-    label.append(&gtk::Image::from_icon_name("go-previous-symbolic"));
-    label.append(&gtk::Label::new(Some(page.title)));
-    back.set_child(Some(&label));
-    content.append(&back);
-    for (heading, fields) in &page.sections {
-        let section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(controls::GAP).build();
-        if let Some(heading) = heading {
-            section.append(&controls::section_title(heading));
-        }
-        let list = controls::boxed_list();
-        for field in fields {
-            list.append(&field.slider.row);
-        }
-        section.append(&list);
-        content.append(&section);
+impl<T: Default> Field<T> {
+    fn new(spec: Spec, read: fn(&T) -> f64, write: fn(&mut T, f64)) -> Self {
+        Self { row: spin_row(&spec, read(&T::default())), spec, read, write }
     }
-    adw::NavigationPage::builder().title(page.title).child(&scrolled(&content)).build()
+
+    fn changed(&self, value: &T) -> bool {
+        !self.spec.same((self.read)(value), (self.read)(&T::default()))
+    }
+}
+
+struct CurveField {
+    field: Field<AccelArgs>,
+    shown: fn(&AccelArgs) -> bool,
+}
+
+macro_rules! field {
+    ($spec:expr, $($path:ident).+) => {
+        Field::new($spec, |v| v.$($path).+, |v, x| v.$($path).+ = x)
+    };
+}
+
+macro_rules! curve {
+    ($spec:expr, $($path:ident).+, $shown:expr) => {
+        CurveField { field: field!($spec, $($path).+), shown: $shown }
+    };
+}
+
+fn curve_fields() -> Vec<CurveField> {
+    let speed = |title, subtitle| Spec::new(title, subtitle, (0.0, 1000.0), 0.5, 1);
+    vec![
+        curve!(
+            Spec::new("Acceleration", "How quickly sensitivity rises with speed.", (0.0, 10.0), 0.001, 4),
+            acceleration,
+            |a| a.mode == Mode::Classic
+        ),
+        curve!(
+            Spec::new("Power", "The shape of the rise; 2 is a straight line.", (1.0, 10.0), 0.1, 2),
+            exponent_classic,
+            |a| a.mode == Mode::Classic
+        ),
+        curve!(
+            Spec::new("Scale", "Higher reaches high sensitivity at lower speeds.", (0.0, 100.0), 0.01, 3),
+            scale,
+            |a| a.mode == Mode::Power
+        ),
+        curve!(
+            Spec::new("Exponent", "How strongly speed raises sensitivity.", (0.0, 1.0), 0.01, 3),
+            exponent_power,
+            |a| a.mode == Mode::Power
+        ),
+        curve!(
+            Spec::new("Decay Rate", "How quickly sensitivity approaches the limit.", (0.0, 10.0), 0.01, 3),
+            decay_rate,
+            |a| a.mode == Mode::Natural
+        ),
+        curve!(
+            Spec::new("Gamma", "How sharply sensitivity changes around the sync speed.", (0.0, 10.0), 0.1, 2),
+            gamma,
+            |a| a.mode == Mode::Synchronous
+        ),
+        curve!(
+            Spec::new("Smoothness", "0 is a hard step, 1 is fully gradual.", (0.0, 1.0), 0.05, 2),
+            smooth,
+            |a| matches!(a.mode, Mode::Jump | Mode::Synchronous)
+        ),
+        curve!(
+            Spec::new("Growth Rate", "How sharply sensitivity changes around the midpoint.", (-10.0, 10.0), 0.1, 2),
+            growth_rate,
+            |a| a.mode == Mode::Motivity
+        ),
+        curve!(
+            Spec::new("Motivity", "The ratio between the highest and lowest sensitivity.", (1.0, 100.0), 0.1, 2),
+            motivity,
+            |a| matches!(a.mode, Mode::Synchronous | Mode::Motivity)
+        ),
+        curve!(speed("Sync Speed", "Where sensitivity is 1×, in counts per millisecond."), sync_speed, |a| a.mode
+            == Mode::Synchronous),
+        curve!(speed("Midpoint", "Where sensitivity is 1×, in counts per millisecond."), midpoint, |a| a.mode
+            == Mode::Motivity),
+        curve!(speed("Jump Speed", "Where sensitivity switches, in counts per millisecond."), cap.x, |a| a.mode
+            == Mode::Jump),
+        curve!(
+            Spec::new("Jump Sensitivity", "The sensitivity above the jump speed.", (0.0, 100.0), 0.1, 2),
+            cap.y,
+            |a| a.mode == Mode::Jump
+        ),
+        curve!(
+            speed("Speed Offset", "Below this speed nothing accelerates, in counts per millisecond."),
+            input_offset,
+            |a| matches!(a.mode, Mode::Classic | Mode::Natural)
+        ),
+        curve!(Spec::new("Limit", "The highest sensitivity.", (1.0, 100.0), 0.1, 2), limit, |a| a.mode
+            == Mode::Natural),
+        curve!(
+            Spec::new("Sensitivity Offset", "Added to the sensitivity at every speed.", (0.0, 100.0), 0.1, 2),
+            output_offset,
+            |a| a.mode == Mode::Power
+        ),
+        curve!(speed("Cap Speed", "Where the curve stops rising, in counts per millisecond."), cap.x, |a| has_cap(a)
+            && a.cap_mode != CapMode::Output),
+        curve!(
+            Spec::new("Cap Sensitivity", "The highest sensitivity; 0 means no cap.", (0.0, 100.0), 0.1, 2),
+            cap.y,
+            |a| has_cap(a) && a.cap_mode != CapMode::Input
+        ),
+    ]
+}
+
+struct Section {
+    row: adw::ExpanderRow,
+    unchanged: &'static str,
+    shared_only: bool,
+    fields: Vec<Field<Profile>>,
+}
+
+fn sections() -> Vec<Section> {
+    let ratio = |title, subtitle| Spec::new(title, subtitle, (0.01, 100.0), 0.05, 2);
+    let degrees = |title, subtitle, range| Spec::new(title, subtitle, range, 0.5, 1);
+    let half_life = |title| Spec::new(title, "Half-life in milliseconds; 0 is off.", (0.0, 1000.0), 1.0, 1);
+    let speed = |title, subtitle| Spec::new(title, subtitle, (0.0, 1000.0), 0.5, 1);
+    let weight = |title, subtitle, low| Spec::new(title, subtitle, (low, 100.0), 0.05, 2);
+    let section = |title, unchanged, shared_only, fields: Vec<Field<Profile>>| {
+        let row = adw::ExpanderRow::builder().title(title).build();
+        for field in &fields {
+            row.add_row(&field.row);
+        }
+        Section { row, unchanged, shared_only, fields }
+    };
+    vec![
+        section(
+            "Direction",
+            "Default",
+            false,
+            vec![
+                field!(ratio("Vertical", "Vertical sensitivity relative to horizontal."), yx_ratio),
+                field!(ratio("Left vs. Right", "Sensitivity moving left, relative to right."), lr_ratio),
+                field!(ratio("Up vs. Down", "Sensitivity moving up, relative to down."), ud_ratio),
+                field!(degrees("Rotation", "Turns all movement, in degrees.", (-180.0, 180.0)), rotation_degrees),
+                field!(
+                    degrees("Angle Snapping", "Movement this many degrees from an axis snaps to it.", (0.0, 45.0)),
+                    snap_degrees
+                ),
+            ],
+        ),
+        section(
+            "Smoothing",
+            "Off",
+            false,
+            vec![
+                field!(half_life("Speed"), speed.input_smooth_halflife),
+                field!(half_life("Sensitivity"), speed.scale_smooth_halflife),
+                field!(half_life("Pointer"), speed.output_smooth_halflife),
+            ],
+        ),
+        section(
+            "Speed Limits",
+            "None",
+            false,
+            vec![
+                field!(speed("Minimum", "Slower movement counts as this speed, with a maximum set."), speed_min),
+                field!(speed("Maximum", "Faster movement counts as this speed; 0 is off."), speed_max),
+            ],
+        ),
+        section(
+            "Anisotropy",
+            "Default",
+            true,
+            vec![
+                field!(
+                    weight("Horizontal Speed", "How much horizontal motion counts toward speed.", 0.01),
+                    domain_weights.x
+                ),
+                field!(
+                    weight("Vertical Speed", "How much vertical motion counts toward speed.", 0.01),
+                    domain_weights.y
+                ),
+                field!(
+                    Spec::new(
+                        "Distance Norm",
+                        "How the axes combine into speed; 2 is straight-line.",
+                        (0.1, 64.0),
+                        0.5,
+                        1
+                    ),
+                    speed.lp_norm
+                ),
+                field!(
+                    weight("Horizontal Acceleration", "How much acceleration horizontal motion gets.", 0.0),
+                    range_weights.x
+                ),
+                field!(
+                    weight("Vertical Acceleration", "How much acceleration vertical motion gets.", 0.0),
+                    range_weights.y
+                ),
+            ],
+        ),
+    ]
+}
+
+fn parse_lookup(text: &str) -> Option<Vec<[f64; 2]>> {
+    text.split(';')
+        .map(str::trim)
+        .filter(|pair| !pair.is_empty())
+        .map(|pair| {
+            let (x, y) = pair.split_once(',')?;
+            Some([x.trim().parse().ok()?, y.trim().parse().ok()?])
+        })
+        .collect()
 }
 
 pub struct Editor {
-    root: adw::NavigationView,
-    content: gtk::Box,
-    header: RefCell<Option<gtk::Widget>>,
+    page: adw::PreferencesPage,
+    header: adw::PreferencesGroup,
+    header_widget: RefCell<Option<gtk::Widget>>,
     config: Rc<RefCell<Config>>,
     changed: Changed,
+    active_changed: ActiveChanged,
     refreshing: Cell<bool>,
     vertical: Cell<bool>,
-    sensitivity: Rc<SliderRow>,
-    link: gtk::ToggleButton,
-    horizontal_tab: gtk::ToggleButton,
-    vertical_tab: gtk::ToggleButton,
-    curve_info: Info,
-    tiles: Vec<(Mode, gtk::ToggleButton)>,
-    problem: gtk::Label,
-    curve_list: gtk::ListBox,
+    active: adw::SwitchRow,
+    adjustable: Vec<adw::PreferencesGroup>,
+    sensitivity: Field<Profile>,
+    axes: adw::ToggleGroup,
+    linked: Rc<Cell<bool>>,
+    link: gtk::DrawingArea,
+    tiles: Vec<(Mode, gtk::ToggleButton, gtk::Overlay)>,
+    parameters: adw::PreferencesGroup,
     curve_fields: Vec<CurveField>,
-    cap_mode: Rc<ChoiceRow>,
-    lookup: Rc<TextRow>,
-    gain: Rc<SwitchRow>,
-    pages: Vec<Page>,
-    page_rows: Vec<NavRow>,
+    cap_mode: adw::ComboRow,
+    lookup: adw::EntryRow,
+    gain: adw::SwitchRow,
+    sections: Vec<Section>,
 }
 
 impl Editor {
-    fn profile(&self) -> std::cell::Ref<'_, Profile> {
-        std::cell::Ref::map(self.config.borrow(), |config| &config.curve)
-    }
-
-    fn profile_mut(&self) -> std::cell::RefMut<'_, Profile> {
-        std::cell::RefMut::map(self.config.borrow_mut(), |config| &mut config.curve)
-    }
-
-    pub fn new(config: Rc<RefCell<Config>>, changed: Changed) -> Rc<Self> {
-        let pages = pages();
-        let caps: Vec<&str> = CAP_MODES.iter().map(|m| cap_mode_label(*m)).collect();
+    pub fn new(config: Rc<RefCell<Config>>, changed: Changed, active_changed: ActiveChanged) -> Rc<Self> {
+        let linked = Rc::new(Cell::new(true));
+        let link = link_icon(Rc::clone(&linked));
+        let axes = adw::ToggleGroup::builder().homogeneous(true).build();
+        axes.add(adw::Toggle::builder().name(AXES[0]).label("Horizontal").build());
+        axes.add(adw::Toggle::builder().name(AXES[1]).child(&link).tooltip("One curve for both directions").build());
+        axes.add(adw::Toggle::builder().name(AXES[2]).label("Vertical").build());
+        let tiles = MODES
+            .iter()
+            .map(|&(mode, label, description)| {
+                let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
+                content.append(&mode_thumbnail(mode));
+                content.append(&gtk::Label::new(Some(label)));
+                let tile = gtk::ToggleButton::builder().child(&content).hexpand(true).build();
+                let corner = info(description);
+                corner.set_halign(gtk::Align::End);
+                corner.set_valign(gtk::Align::Start);
+                let overlay = gtk::Overlay::builder().child(&tile).build();
+                overlay.add_overlay(&corner);
+                (mode, tile, overlay)
+            })
+            .collect();
+        let active = adw::SwitchRow::builder().title("Acceleration").build();
+        active.add_suffix(&info("When off, mice move as if mousecurve were not there."));
         let defaults = AccelArgs::default();
-        let default_cap = CAP_MODES.iter().position(|m| *m == defaults.cap_mode).unwrap_or(0) as u32;
-        let page_rows = pages.iter().map(|page| NavRow::new(page.title)).collect();
-        let editor = Rc::new(Self {
-            root: adw::NavigationView::new(),
-            content: column(),
-            header: RefCell::new(None),
+        let cap_default = CAP_MODES.iter().position(|(mode, _)| *mode == defaults.cap_mode).unwrap_or(0) as u32;
+        let cap_mode = combo_row(
+            "Cap",
+            "Limit the curve by sensitivity, by speed, or both.",
+            &CAP_MODES.map(|(_, label)| label),
+            cap_default,
+        );
+        let lookup = adw::EntryRow::builder().title("Points").show_apply_button(true).build();
+        lookup.add_suffix(&info("Pairs of speed and sensitivity, separated by semicolons. For example: 1,1; 10,2"));
+        let gain = switch_row(
+            "Gain",
+            "Applies the curve to how output speed changes rather than to sensitivity directly. Gives smoother curves.",
+            defaults.gain,
+        );
+        let editor = Self {
+            page: adw::PreferencesPage::new(),
+            header: adw::PreferencesGroup::builder().visible(false).build(),
+            header_widget: RefCell::new(None),
             config,
             changed,
+            active_changed,
             refreshing: Cell::new(false),
             vertical: Cell::new(false),
-            sensitivity: SliderRow::new(
-                Spec::new("Sensitivity", "Multiplies every movement.", (0.1, 5.0), (0.01, 20.0)).log(),
-                Profile::default().sensitivity,
+            active,
+            adjustable: Vec::new(),
+            sensitivity: field!(
+                Spec::new("Sensitivity", "Multiplies every movement.", (0.01, 20.0), 0.05, 2),
+                sensitivity
             ),
-            link: gtk::ToggleButton::builder().child(&link_icon()).css_classes(["link-toggle"]).build(),
-            horizontal_tab: axis_button("Horizontal", "horizontal"),
-            vertical_tab: axis_button("Vertical", "vertical"),
-            curve_info: Info::new(""),
-            tiles: MODES
-                .iter()
-                .map(|&(mode, label, description)| {
-                    let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
-                    content.append(&mode_thumbnail(mode));
-                    content.append(&gtk::Label::new(Some(label)));
-                    let tile = gtk::ToggleButton::builder()
-                        .child(&content)
-                        .tooltip_text(description)
-                        .hexpand(true)
-                        .css_classes(["curve-tile"])
-                        .build();
-                    (mode, tile)
-                })
-                .collect(),
-            problem: gtk::Label::builder()
-                .wrap(true)
-                .xalign(0.0)
-                .visible(false)
-                .margin_start(4)
-                .css_classes(["error", "caption"])
-                .build(),
-            curve_list: controls::boxed_list(),
+            axes,
+            linked,
+            link,
+            tiles,
+            parameters: adw::PreferencesGroup::new(),
             curve_fields: curve_fields(),
-            cap_mode: ChoiceRow::new("Cap", "Limit the curve by sensitivity, by speed, or both.", &caps, default_cap),
-            lookup: TextRow::new(
-                "Points",
-                "Pairs of speed and sensitivity, separated by semicolons. For example: 1,1; 10,2",
-                "1,1; 10,2",
-            ),
-            gain: SwitchRow::new(
-                "Gain",
-                "Applies the curve to how output speed changes rather than to sensitivity directly. Gives smoother curves.",
-                defaults.gain,
-            ),
-            pages,
-            page_rows,
-        });
-        editor.build();
+            cap_mode,
+            lookup,
+            gain,
+            sections: sections(),
+        };
+        let editor = Rc::new(editor.built());
+        editor.connect();
         editor.refresh();
         editor
     }
 
-    pub fn widget(&self) -> &adw::NavigationView {
-        &self.root
-    }
+    fn built(mut self) -> Self {
+        self.page.add(&self.header);
+        let switch = adw::PreferencesGroup::new();
+        switch.add(&self.active);
+        self.page.add(&switch);
 
-    pub fn set_header(&self, widget: Option<&gtk::Widget>) {
-        if let Some(old) = self.header.take() {
-            self.content.remove(&old);
-        }
-        if let Some(widget) = widget {
-            self.content.prepend(widget);
-            self.header.replace(Some(widget.clone()));
-        }
-        self.content.set_margin_start(if widget.is_some() { 12 } else { 6 });
-    }
+        let sensitivity = adw::PreferencesGroup::new();
+        sensitivity.add(&self.sensitivity.row);
 
-    fn build(self: &Rc<Self>) {
-        let sensitivity = controls::boxed_list();
-        sensitivity.append(&self.sensitivity.row);
-        self.content.append(&sensitivity);
-
-        let curve = gtk::Box::builder()
-            .orientation(gtk::Orientation::Vertical)
-            .spacing(controls::GAP)
-            .css_classes(["curve-section"])
+        let curve = adw::PreferencesGroup::builder().title("Curve").build();
+        let modes = gtk::FlowBox::builder()
+            .homogeneous(true)
+            .min_children_per_line(2)
+            .max_children_per_line(4)
+            .selection_mode(gtk::SelectionMode::None)
+            .column_spacing(6)
+            .row_spacing(6)
             .build();
-        let heading = gtk::Box::builder().spacing(6).build();
-        heading.append(&controls::section_title("Curve"));
-        heading.append(&self.curve_info.button);
-        curve.append(&heading);
-
-        let axes = gtk::Box::builder().css_classes(["segmented"]).build();
-        axes.append(&self.horizontal_tab);
-        axes.append(&self.link);
-        axes.append(&self.vertical_tab);
-        curve.append(&axes);
-
-        let tiles = gtk::Grid::builder().column_spacing(6).row_spacing(6).column_homogeneous(true).build();
-        for (index, (_, tile)) in self.tiles.iter().enumerate() {
+        for (index, (_, tile, overlay)) in self.tiles.iter().enumerate() {
             if index > 0 {
                 tile.set_group(Some(&self.tiles[0].1));
             }
-            tiles.attach(tile, (index % 4) as i32, (index / 4) as i32, 1, 1);
+            modes.append(overlay);
         }
-        curve.append(&tiles);
-        curve.append(&self.problem);
+        let mut child = modes.first_child();
+        while let Some(widget) = child {
+            widget.set_focusable(false);
+            child = widget.next_sibling();
+        }
+        let choices = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
+        choices.append(&self.axes);
+        choices.append(&modes);
+        curve.add(&choices);
 
-        let is_cap = |field: &&CurveField| field.slider.spec.title.starts_with("Cap ");
-        for field in self.curve_fields.iter().filter(|f| !is_cap(f)) {
-            self.curve_list.append(&field.slider.row);
+        let is_cap = |field: &&CurveField| field.field.spec.title.starts_with("Cap ");
+        for field in self.curve_fields.iter().filter(|field| !is_cap(field)) {
+            self.parameters.add(&field.field.row);
         }
-        self.curve_list.append(&self.cap_mode.row);
+        self.parameters.add(&self.cap_mode);
         for field in self.curve_fields.iter().filter(is_cap) {
-            self.curve_list.append(&field.slider.row);
+            self.parameters.add(&field.field.row);
         }
-        self.curve_list.append(&self.lookup.row);
-        self.curve_list.append(&self.gain.row);
-        curve.append(&self.curve_list);
-        self.content.append(&curve);
+        self.parameters.add(&self.lookup);
+        self.parameters.add(&self.gain);
 
-        let more = controls::boxed_list();
-        let pages: Vec<adw::NavigationPage> = self.pages.iter().map(build_page).collect();
-        for row in &self.page_rows {
-            more.append(&row.row);
+        let more = adw::PreferencesGroup::builder().title("More").build();
+        for section in &self.sections {
+            more.add(&section.row);
         }
-        let navigation = self.root.clone();
-        more.connect_row_activated(move |_, row| {
-            if let Some(page) = pages.get(row.index() as usize) {
-                navigation.push(page);
-            }
-        });
-        self.content.append(&more);
-
-        let page =
-            adw::NavigationPage::builder().title("Controls").tag("controls").child(&scrolled(&self.content)).build();
-        self.root.add(&page);
-        self.connect();
+        for group in [&sensitivity, &curve, &self.parameters, &more] {
+            self.page.add(group);
+        }
+        self.adjustable = vec![sensitivity, curve, self.parameters.clone(), more];
+        self
     }
 
-    fn on<T>(self: &Rc<Self>, action: impl Fn(&Self, T) + 'static) -> impl Fn(T) + 'static {
+    pub fn widget(&self) -> &adw::PreferencesPage {
+        &self.page
+    }
+
+    /// Narrow windows show the graph at the top of the page, scrolling with it.
+    pub fn set_header(&self, widget: Option<&gtk::Widget>) {
+        if let Some(old) = self.header_widget.take() {
+            self.header.remove(&old);
+        }
+        if let Some(widget) = widget {
+            self.header.add(widget);
+            self.header_widget.replace(Some(widget.clone()));
+        }
+        self.header.set_visible(widget.is_some());
+    }
+
+    fn profile(&self) -> std::cell::Ref<'_, Profile> {
+        std::cell::Ref::map(self.config.borrow(), |config| &config.curve)
+    }
+
+    fn on<T: 'static>(self: &Rc<Self>, action: impl Fn(&Self, T) + 'static) -> impl Fn(T) + 'static {
         weak!(self, |editor, value| {
-            action(&editor, value);
+            if !editor.refreshing.get() {
+                action(&editor, value);
+            }
         })
     }
 
     fn connect(self: &Rc<Self>) {
-        self.sensitivity.connect_changed(self.on(|editor, value| editor.edit(|p| p.sensitivity = value)));
-        for field in self.pages.iter().flat_map(Page::fields) {
+        let active = self.on(|editor, active| (editor.active_changed)(active));
+        self.active.connect_active_notify(move |row| active(row.is_active()));
+        let write = self.sensitivity.write;
+        let sensitivity = self.on(move |editor, value| editor.edit(|p| write(p, value)));
+        self.sensitivity.row.connect_value_notify(move |row| sensitivity(row.value()));
+        for field in self.sections.iter().flat_map(|section| &section.fields) {
             let write = field.write;
-            field.slider.connect_changed(self.on(move |editor, value| editor.edit(|p| write(p, value))));
+            let edit = self.on(move |editor, value| editor.edit(|p| write(p, value)));
+            field.row.connect_value_notify(move |row| edit(row.value()));
         }
-        for field in &self.curve_fields {
-            let write = field.write;
-            field.slider.connect_changed(self.on(move |editor, value| editor.edit_args(|a| write(a, value))));
+        for curve in &self.curve_fields {
+            let write = curve.field.write;
+            let edit = self.on(move |editor, value| editor.edit_args(|a| write(a, value)));
+            curve.field.row.connect_value_notify(move |row| edit(row.value()));
         }
-        for &(mode, ref tile) in &self.tiles {
+        for &(mode, ref tile, _) in &self.tiles {
             let select = self.on(move |editor, ()| editor.edit_args(|a| a.mode = mode));
             tile.connect_toggled(move |tile| {
                 if tile.is_active() {
@@ -688,91 +518,77 @@ impl Editor {
                 }
             });
         }
-        self.cap_mode.connect_changed(self.on(|editor, selected: u32| {
-            if let Some(&mode) = CAP_MODES.get(selected as usize) {
-                editor.edit_args(|a| a.cap_mode = mode);
-            }
-        }));
-        self.gain.connect_changed(self.on(|editor, active| editor.edit_args(|a| a.gain = active)));
-        self.lookup.connect_apply(self.on(|editor, text: String| {
-            let points = parse_lookup(&text);
-            editor.lookup.set_error(points.is_none());
-            if let Some(points) = points {
-                editor.edit_args(|a| a.lookup_points = points);
-            }
-        }));
-        self.link.connect_toggled(|link| {
-            if let Some(icon) = link.child() {
-                // The theme's own accent class, so the drawing gets the
-                // accent color whatever the libadwaita version.
-                if link.is_active() {
-                    icon.add_css_class("accent");
-                } else {
-                    icon.remove_css_class("accent");
-                }
-                icon.queue_draw();
+        let cap = self.on(|editor, index: u32| {
+            if let Some(&(cap_mode, _)) = CAP_MODES.get(index as usize) {
+                editor.edit_args(|a| a.cap_mode = cap_mode);
             }
         });
-        let link = self.on(|editor, linked: bool| {
-            if editor.refreshing.get() {
-                return;
+        self.cap_mode.connect_selected_notify(move |row| cap(row.selected()));
+        let gain = self.on(|editor, gain| editor.edit_args(|a| a.gain = gain));
+        self.gain.connect_active_notify(move |row| gain(row.is_active()));
+        let lookup = self.on(|editor, text: String| match parse_lookup(&text) {
+            Some(points) => {
+                editor.lookup.remove_css_class("error");
+                editor.edit_args(|a| a.lookup_points = points);
             }
+            None => editor.lookup.add_css_class("error"),
+        });
+        self.lookup.connect_apply(move |row| lookup(row.text().to_string()));
+        let axes = self.on(|editor, name: String| {
+            let separate = name != AXES[1];
             {
-                let mut profile = editor.profile_mut();
-                profile.speed.whole = linked;
-                if !linked && profile.accel_y == AccelArgs::default() {
+                let mut config = editor.config.borrow_mut();
+                let profile = &mut config.curve;
+                if separate && profile.speed.whole && profile.accel_y == AccelArgs::default() {
                     profile.accel_y = profile.accel_x.clone();
                 }
+                profile.speed.whole = !separate;
             }
-            editor.vertical.set(false);
+            editor.vertical.set(name == AXES[2]);
             editor.refresh();
             (editor.changed)();
         });
-        self.link.connect_toggled(move |button| link(button.is_active()));
-        for (tab, vertical) in [(&self.horizontal_tab, false), (&self.vertical_tab, true)] {
-            let select = self.on(move |editor, ()| {
-                if !editor.refreshing.get() {
-                    editor.vertical.set(vertical);
-                    editor.refresh();
-                }
-            });
-            tab.connect_toggled(move |_| select(()));
-        }
+        self.axes.connect_active_name_notify(move |group| {
+            if let Some(name) = group.active_name() {
+                axes(name.to_string());
+            }
+        });
     }
 
     fn args<'a>(&self, profile: &'a Profile) -> &'a AccelArgs {
         if self.vertical.get() && !profile.speed.whole { &profile.accel_y } else { &profile.accel_x }
     }
 
-    fn args_mut<'a>(&self, profile: &'a mut Profile) -> &'a mut AccelArgs {
-        if self.vertical.get() && !profile.speed.whole { &mut profile.accel_y } else { &mut profile.accel_x }
-    }
-
     fn edit(&self, change: impl FnOnce(&mut Profile)) {
-        if !self.refreshing.get() {
-            change(&mut self.profile_mut());
-            self.update_visibility();
-            (self.changed)();
-        }
+        change(&mut self.config.borrow_mut().curve);
+        self.update_visibility();
+        (self.changed)();
     }
 
     fn edit_args(&self, change: impl FnOnce(&mut AccelArgs)) {
-        self.edit(|profile| change(self.args_mut(profile)));
+        let vertical = self.vertical.get();
+        self.edit(|profile| {
+            let args = if vertical && !profile.speed.whole { &mut profile.accel_y } else { &mut profile.accel_x };
+            change(args);
+        });
     }
 
-    pub fn show_problem(&self, problem: Option<&str>) {
-        self.problem.set_label(problem.unwrap_or_default());
-        self.problem.set_visible(problem.is_some());
+    pub fn set_active(&self, active: bool) {
+        self.refreshing.set(true);
+        self.active.set_active(active);
+        self.refreshing.set(false);
+        for group in &self.adjustable {
+            group.set_sensitive(active);
+        }
     }
 
     fn update_visibility(&self) {
         let profile = self.profile();
         let separate = !profile.speed.whole;
         let args = self.args(&profile);
-        self.curve_info.set_text(mode_description(args.mode));
-        for (mode, tile) in &self.tiles {
+        for (mode, tile, _) in &self.tiles {
             if let Some(thumbnail) = tile.child().and_then(|content| content.first_child()) {
-                if *mode == args.mode && !separate {
+                if *mode == args.mode {
                     thumbnail.add_css_class("accent");
                 } else {
                     thumbnail.remove_css_class("accent");
@@ -780,37 +596,25 @@ impl Editor {
             }
         }
         let mut any = false;
-        for field in &self.curve_fields {
-            let shown = (field.shown)(args);
-            field.slider.row.set_visible(shown);
+        for curve in &self.curve_fields {
+            let shown = (curve.shown)(args);
+            curve.field.row.set_visible(shown);
             any |= shown;
         }
         let gain = args.mode != Mode::NoAccel;
-        self.gain.row.set_visible(gain);
-        self.cap_mode.row.set_visible(has_cap(args));
-        self.lookup.row.set_visible(args.mode == Mode::Lookup);
-        self.curve_list.set_visible(any || gain);
-
-        self.root.remove_css_class("split-h");
-        self.root.remove_css_class("split-v");
-        if separate {
-            self.root.add_css_class(if self.vertical.get() { "split-v" } else { "split-h" });
-        }
-        self.link.set_tooltip_text(Some(if separate {
-            "Use one curve for both directions"
-        } else {
-            "Give vertical motion its own curve"
-        }));
-
-        for (page, row) in self.pages.iter().zip(&self.page_rows) {
-            let changed: Vec<&ProfileField> = page.fields().filter(|field| field.slider.is_changed()).collect();
-            let subtitle = match changed.as_slice() {
-                [] => page.unchanged.to_owned(),
-                [field] => format!("{} {}", field.name, field.slider.spec.format(field.slider.value())),
+        self.gain.set_visible(gain);
+        self.cap_mode.set_visible(has_cap(args));
+        self.lookup.set_visible(args.mode == Mode::Lookup);
+        self.parameters.set_visible(any || gain);
+        for section in &self.sections {
+            let changed: Vec<&Field<Profile>> = section.fields.iter().filter(|field| field.changed(&profile)).collect();
+            let summary = match changed.as_slice() {
+                [] => section.unchanged.to_owned(),
+                [field] => format!("{} {}", field.spec.title, field.spec.format((field.read)(&profile))),
                 fields => format!("{} changed", fields.len()),
             };
-            row.set_summary(&subtitle, !changed.is_empty());
-            row.row.set_visible(!(page.shared_only && separate));
+            section.row.set_subtitle(&summary);
+            section.row.set_visible(!(section.shared_only && separate));
         }
     }
 
@@ -822,26 +626,34 @@ impl Editor {
             if !separate {
                 self.vertical.set(false);
             }
-            self.link.set_active(!separate);
-            self.horizontal_tab.set_sensitive(separate);
-            self.vertical_tab.set_sensitive(separate);
-            self.horizontal_tab.set_active(separate && !self.vertical.get());
-            self.vertical_tab.set_active(separate && self.vertical.get());
-            self.sensitivity.set_value(profile.sensitivity);
+            let axis = if !separate {
+                AXES[1]
+            } else if self.vertical.get() {
+                AXES[2]
+            } else {
+                AXES[0]
+            };
+            self.axes.set_active_name(Some(axis));
+            self.linked.set(!separate);
+            self.link.queue_draw();
+            self.sensitivity.row.set_value((self.sensitivity.read)(&profile));
             let args = self.args(&profile);
-            for (mode, tile) in &self.tiles {
+            for (mode, tile, _) in &self.tiles {
                 if *mode == args.mode {
                     tile.set_active(true);
                 }
             }
-            for field in &self.curve_fields {
-                field.slider.set_value((field.read)(args));
+            for curve in &self.curve_fields {
+                curve.field.row.set_value((curve.field.read)(args));
             }
-            self.cap_mode.set_selected(CAP_MODES.iter().position(|m| *m == args.cap_mode).unwrap_or(0) as u32);
+            let cap = CAP_MODES.iter().position(|(mode, _)| *mode == args.cap_mode).unwrap_or(0);
+            self.cap_mode.set_selected(cap as u32);
             self.gain.set_active(args.gain);
-            self.lookup.set_text(&lookup_text(&args.lookup_points));
-            for field in self.pages.iter().flat_map(Page::fields) {
-                field.slider.set_value((field.read)(&profile));
+            let points: Vec<String> = args.lookup_points.iter().map(|[x, y]| format!("{x},{y}")).collect();
+            self.lookup.set_text(&points.join("; "));
+            self.lookup.remove_css_class("error");
+            for field in self.sections.iter().flat_map(|section| &section.fields) {
+                field.row.set_value((field.read)(&profile));
             }
         }
         self.update_visibility();

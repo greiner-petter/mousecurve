@@ -27,14 +27,13 @@ pub struct Window {
     toasts: adw::ToastOverlay,
     banner: adw::Banner,
     banner_action: Cell<BannerAction>,
-    title: adw::WindowTitle,
-    active_switch: gtk::Switch,
     path: std::path::PathBuf,
     config: Rc<RefCell<Config>>,
     saved: RefCell<Config>,
     pending_save: RefCell<Option<glib::SourceId>>,
     engine: RefCell<Engine>,
     apply_problem: RefCell<String>,
+    curve_problem: RefCell<String>,
     desktop: Desktop,
     desktop_accelerates: Cell<bool>,
     kernel_driver: Cell<Option<&'static str>>,
@@ -48,10 +47,16 @@ impl Window {
         let saved = RefCell::new(config.clone());
         let config = Rc::new(RefCell::new(config));
         let window = Rc::new_cyclic(|weak: &std::rc::Weak<Window>| {
-            let weak = weak.clone();
+            let edited = weak.clone();
             let changed = Rc::new(move || {
-                if let Some(window) = weak.upgrade() {
+                if let Some(window) = edited.upgrade() {
                     window.profile_edited();
+                }
+            });
+            let switched = weak.clone();
+            let active_changed = Rc::new(move |active| {
+                if let Some(window) = switched.upgrade() {
+                    window.set_active(active);
                 }
             });
             Window {
@@ -66,19 +71,15 @@ impl Window {
                 toasts: adw::ToastOverlay::new(),
                 banner: adw::Banner::new(""),
                 banner_action: Cell::new(BannerAction::None),
-                title: adw::WindowTitle::new("mousecurve", ""),
-                active_switch: gtk::Switch::builder()
-                    .valign(gtk::Align::Center)
-                    .tooltip_text("Turn acceleration on or off")
-                    .build(),
                 path,
                 graph: Graph::new(Rc::clone(&config)),
-                editor: Editor::new(Rc::clone(&config), changed),
+                editor: Editor::new(Rc::clone(&config), changed, active_changed),
                 config,
                 saved,
                 pending_save: RefCell::new(None),
                 engine: RefCell::new(Engine::Unknown),
                 apply_problem: RefCell::new(String::new()),
+                curve_problem: RefCell::new(String::new()),
                 desktop: Desktop::detect(),
                 desktop_accelerates: Cell::new(false),
                 kernel_driver: Cell::new(None),
@@ -93,7 +94,9 @@ impl Window {
                 window.engine_changed(engine);
             }),
             weak!(&window, |window, speed| {
-                window.graph.show_live_speed(speed);
+                if window.config.borrow().active {
+                    window.graph.show_live_speed(speed);
+                }
             }),
         );
         window
@@ -109,7 +112,7 @@ impl Window {
         curve.append(Some("Import from _YeetMouse…"), Some("win.import-yeetmouse"));
         curve.append(Some("_Reset to Defaults"), Some("win.reset-profile"));
         let app = gio::Menu::new();
-        app.append(Some("_Mice"), Some("win.mice"));
+        app.append(Some("_Devices"), Some("win.devices"));
         app.append(Some("_About mousecurve"), Some("win.about"));
         let primary = gio::Menu::new();
         primary.append_section(None, &curve);
@@ -121,17 +124,13 @@ impl Window {
             .primary(true)
             .build();
 
-        let header = adw::HeaderBar::builder().title_widget(&self.title).build();
-        self.active_switch.update_property(&[gtk::accessible::Property::Label("Acceleration")]);
-        header.pack_start(&self.active_switch);
+        let header = adw::HeaderBar::new();
         header.pack_end(&primary_button);
 
         let editor = self.editor.widget();
         editor.set_width_request(SIDEBAR_WIDTH);
-        // Its sliders would otherwise make it grab the extra width.
         editor.set_hexpand(false);
-        editor.set_vexpand(true);
-        let content = gtk::Box::builder().orientation(gtk::Orientation::Horizontal).build();
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         content.append(self.graph.widget());
         content.append(editor);
         self.toasts.set_child(Some(&content));
@@ -152,31 +151,22 @@ impl Window {
         ));
         narrow.add_setter(editor, "width-request", Some(&(-1i32).to_value()));
         narrow.add_setter(editor, "hexpand", Some(&true.to_value()));
-        let weak = Rc::downgrade(self);
-        let stacked_content = content.clone();
-        narrow.connect_apply(move |_| {
-            let Some(window) = weak.upgrade() else { return };
-            let graph = window.graph.widget();
-            stacked_content.remove(graph);
+        let stacked = content.clone();
+        narrow.connect_apply(weak!(self, |window, _| {
+            stacked.remove(window.graph.widget());
             window.graph.set_stacked(true);
-            window.editor.set_header(Some(graph.upcast_ref()));
-        });
-        let weak = Rc::downgrade(self);
-        let side_content = content.clone();
-        narrow.connect_unapply(move |_| {
-            let Some(window) = weak.upgrade() else { return };
-            let graph = window.graph.widget();
+            window.editor.set_header(Some(window.graph.widget().upcast_ref()));
+        }));
+        let side_by_side = content.clone();
+        narrow.connect_unapply(weak!(self, |window, _| {
             window.editor.set_header(None);
             window.graph.set_stacked(false);
-            side_content.prepend(graph);
-        });
+            side_by_side.prepend(window.graph.widget());
+        }));
         self.window.add_breakpoint(narrow);
 
         self.banner.connect_button_clicked(weak!(self, |window, _| {
             window.banner_clicked();
-        }));
-        self.active_switch.connect_active_notify(weak!(self, |window, switch| {
-            window.set_active(switch.is_active());
         }));
         let weak = Rc::downgrade(self);
         self.window.connect_close_request(move |_| {
@@ -187,7 +177,7 @@ impl Window {
         });
 
         self.add_action("reset-profile", |window| window.reset_profile());
-        self.add_action("mice", |window| window.show_mice());
+        self.add_action("devices", |window| window.show_mice());
         self.add_action("import-rawaccel", |window| {
             glib::spawn_future_local(async move { window.import(Source::RawAccel).await });
         });
@@ -217,7 +207,10 @@ impl Window {
     fn profile_edited(self: &Rc<Self>) {
         self.graph.redraw();
         let problem = validate_profile(&self.config.borrow().curve).err().map(|error| error.to_string());
-        self.editor.show_problem(problem.as_deref());
+        if *self.curve_problem.borrow() != problem.clone().unwrap_or_default() {
+            *self.curve_problem.borrow_mut() = problem.clone().unwrap_or_default();
+            self.update_banner();
+        }
         if problem.is_some() {
             return;
         }
@@ -277,14 +270,16 @@ impl Window {
 
     fn show_active(&self) {
         let active = self.config.borrow().active;
-        self.active_switch.set_active(active);
-        self.title.set_subtitle(if active { "" } else { "Acceleration off" });
+        self.editor.set_active(active);
+        self.graph.widget().set_sensitive(active);
+        self.graph.redraw();
     }
 
     fn show_curve(&self) {
         self.show_active();
         self.editor.refresh();
-        self.editor.show_problem(None);
+        self.curve_problem.borrow_mut().clear();
+        self.update_banner();
         self.graph.redraw();
     }
 
@@ -368,7 +363,9 @@ impl Window {
             Engine::Unreachable(problem) => return plain(format!("Can not reach your mice: {problem}")),
             Engine::Unknown | Engine::Attached(_) => {}
         }
-        if !self.apply_problem.borrow().is_empty() {
+        if !self.curve_problem.borrow().is_empty() {
+            plain(format!("The curve is not saved: {}", self.curve_problem.borrow()))
+        } else if !self.apply_problem.borrow().is_empty() {
             plain(format!("Changes are not applied: {}", self.apply_problem.borrow()))
         } else if let Some(driver) = self.kernel_driver.get() {
             plain(format!("The {driver} kernel driver also accelerates the mouse, which distorts your curve"))

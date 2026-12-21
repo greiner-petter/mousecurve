@@ -7,108 +7,96 @@ const HOVER_DELAY: std::time::Duration = std::time::Duration::from_millis(500);
 
 const CLOSE_DELAY: std::time::Duration = std::time::Duration::from_millis(150);
 
-pub struct Info {
-    pub button: gtk::Button,
-    label: gtk::Label,
-}
+pub fn button(text: &str) -> gtk::Button {
+    let label = gtk::Label::builder()
+        .label(text)
+        .use_markup(true)
+        .wrap(true)
+        .max_width_chars(36)
+        .xalign(0.0)
+        .margin_top(6)
+        .margin_bottom(6)
+        .margin_start(6)
+        .margin_end(6)
+        .build();
+    let button = gtk::Button::builder()
+        .icon_name("help-about-symbolic")
+        .valign(gtk::Align::Center)
+        .css_classes(["flat", "circular"])
+        .build();
+    // Not hiding by itself, so showing it on hover does not take the
+    // pointer away from the button.
+    let popover = gtk::Popover::builder().child(&label).autohide(false).build();
+    popover.set_parent(&button);
+    let pinned = Rc::new(Cell::new(false));
+    let dismissed = Rc::new(Cell::new(false));
+    let pending: Rc<Cell<Option<glib::SourceId>>> = Rc::default();
+    let cancel = {
+        let pending = pending.clone();
+        move || {
+            if let Some(source) = pending.take() {
+                source.remove();
+            }
+        }
+    };
 
-impl Info {
-    pub fn new(text: &str) -> Self {
-        let label = gtk::Label::builder()
-            .label(text)
-            .wrap(true)
-            .max_width_chars(36)
-            .xalign(0.0)
-            .margin_top(6)
-            .margin_bottom(6)
-            .margin_start(6)
-            .margin_end(6)
-            .build();
-        let button = gtk::Button::builder()
-            .icon_name("help-about-symbolic")
-            .valign(gtk::Align::Center)
-            .css_classes(["flat", "circular", "info-button"])
-            .build();
-        // Not hiding by itself, so showing it on hover does not take the
-        // pointer away from the button.
-        let popover = gtk::Popover::builder().child(&label).autohide(false).build();
-        popover.set_parent(&button);
-        let pinned = Rc::new(Cell::new(false));
-        let dismissed = Rc::new(Cell::new(false));
-        let pending: Rc<Cell<Option<glib::SourceId>>> = Rc::default();
-        let cancel = {
-            let pending = pending.clone();
-            move || {
-                if let Some(source) = pending.take() {
-                    source.remove();
-                }
-            }
-        };
-
-        // Opening a popover can make the pointer leave the button and come
-        // back at once, so closing waits a moment for that return.
-        let later = {
-            let pending = pending.clone();
-            move |delay, action: Box<dyn FnOnce()>| {
-                let done = pending.clone();
-                pending.set(Some(glib::timeout_add_local_once(delay, move || {
-                    done.set(None);
-                    action();
-                })));
-            }
-        };
-        let hover = gtk::EventControllerMotion::new();
-        hover.connect_enter({
-            let (popover, dismissed, cancel, later) =
-                (popover.clone(), dismissed.clone(), cancel.clone(), later.clone());
-            move |_, _, _| {
-                cancel();
-                if !popover.is_visible() && !dismissed.get() {
-                    let popover = popover.clone();
-                    later(HOVER_DELAY, Box::new(move || popover.popup()));
-                }
-            }
-        });
-        hover.connect_leave({
-            let (popover, pinned, dismissed, cancel) =
-                (popover.clone(), pinned.clone(), dismissed.clone(), cancel.clone());
-            move |_| {
-                cancel();
-                let (popover, pinned, dismissed) = (popover.clone(), pinned.clone(), dismissed.clone());
-                later(
-                    CLOSE_DELAY,
-                    Box::new(move || {
-                        dismissed.set(false);
-                        if !pinned.get() {
-                            popover.popdown();
-                        }
-                    }),
-                );
-            }
-        });
-        button.add_controller(hover);
-        button.connect_destroy({
-            let (popover, cancel) = (popover.clone(), cancel.clone());
-            move |_| {
-                cancel();
-                popover.unparent();
-            }
-        });
-        button.connect_clicked(move |_| {
+    // Opening a popover can make the pointer leave the button and come
+    // back at once, so closing waits a moment for that return.
+    let later = {
+        let pending = pending.clone();
+        move |delay, action: Box<dyn FnOnce()>| {
+            let done = pending.clone();
+            pending.set(Some(glib::timeout_add_local_once(delay, move || {
+                done.set(None);
+                action();
+            })));
+        }
+    };
+    let hover = gtk::EventControllerMotion::new();
+    hover.connect_enter({
+        let (popover, dismissed, cancel, later) = (popover.clone(), dismissed.clone(), cancel.clone(), later.clone());
+        move |_, _, _| {
             cancel();
-            let open = !popover.is_visible();
-            pinned.set(open);
-            dismissed.set(!open);
-            if open {
-                popover.popup();
-            } else {
-                popover.popdown();
+            if !popover.is_visible() && !dismissed.get() {
+                let popover = popover.clone();
+                later(HOVER_DELAY, Box::new(move || popover.popup()));
             }
-        });
-        Self { button, label }
-    }
-
-    pub fn set_text(&self, text: &str) {
-        self.label.set_label(text);
-    }
+        }
+    });
+    hover.connect_leave({
+        let (popover, pinned, dismissed, cancel) = (popover.clone(), pinned.clone(), dismissed.clone(), cancel.clone());
+        move |_| {
+            cancel();
+            let (popover, pinned, dismissed) = (popover.clone(), pinned.clone(), dismissed.clone());
+            later(
+                CLOSE_DELAY,
+                Box::new(move || {
+                    dismissed.set(false);
+                    if !pinned.get() {
+                        popover.popdown();
+                    }
+                }),
+            );
+        }
+    });
+    button.add_controller(hover);
+    button.connect_destroy({
+        let (popover, cancel) = (popover.clone(), cancel.clone());
+        move |_| {
+            cancel();
+            popover.unparent();
+        }
+    });
+    button.connect_clicked(move |_| {
+        cancel();
+        let open = !popover.is_visible();
+        pinned.set(open);
+        dismissed.set(!open);
+        if open {
+            popover.popup();
+        } else {
+            popover.popdown();
+        }
+    });
+    button
 }

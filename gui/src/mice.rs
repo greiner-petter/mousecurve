@@ -1,5 +1,4 @@
-use super::controls::{self, SliderRow, Spec};
-use super::info::Info;
+use super::controls::{Spec, info, spin_row};
 use adw::prelude::*;
 use mousecurve_core::config::{Config, MouseIdentity, MouseSettings};
 use mousecurve_core::engine::Mouse;
@@ -7,6 +6,15 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 type Save = Rc<dyn Fn()>;
+
+const DPI: Spec = Spec::new(
+    "DPI",
+    "Lets one curve feel the same on mice with different sensors; 0 if unknown.",
+    (0.0, 64_000.0),
+    100.0,
+    0,
+);
+const POLLING_RATE: Spec = Spec::new("Polling Rate", "Reports per second; 0 measures it.", (0.0, 8_000.0), 125.0, 0);
 
 struct Entry {
     identity: MouseIdentity,
@@ -24,133 +32,30 @@ fn entries(settings: &Config, connected: &[Mouse]) -> Vec<Entry> {
     entries
 }
 
-fn title(identity: &MouseIdentity) -> String {
-    if identity.name.is_empty() {
+fn mouse_row(entry: Entry, settings: &Rc<RefCell<Config>>, save: &Save) -> adw::ExpanderRow {
+    let identity = entry.identity;
+    let current = settings.borrow().mouse(&identity).cloned();
+    let title = if identity.name.is_empty() {
         format!("Mouse {:04x}:{:04x}", identity.vendor, identity.product)
     } else {
         identity.name.clone()
-    }
-}
-
-fn page(title: &str, column: &gtk::Box) -> adw::NavigationPage {
-    let scrolled = gtk::ScrolledWindow::builder()
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .propagate_natural_height(true)
-        .child(column)
+    };
+    let state = if entry.connected { "Connected" } else { "Not connected" };
+    let row = adw::ExpanderRow::builder()
+        .title(&title)
+        .subtitle(format!("{state} · {:04x}:{:04x}", identity.vendor, identity.product))
+        .show_enable_switch(true)
+        .enable_expansion(current.as_ref().is_none_or(|mouse| mouse.enabled))
         .build();
-    let toolbar = adw::ToolbarView::builder().content(&scrolled).build();
-    toolbar.add_top_bar(&adw::HeaderBar::new());
-    adw::NavigationPage::builder().title(title).child(&toolbar).build()
-}
-
-fn column() -> gtk::Box {
-    gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(20)
-        .margin_top(12)
-        .margin_bottom(20)
-        .margin_start(20)
-        .margin_end(20)
-        .build()
-}
-
-fn section(title: &str, info: &str) -> gtk::Box {
-    let section = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(controls::GAP).build();
-    let heading = gtk::Box::builder().spacing(6).build();
-    heading.append(&controls::section_title(title));
-    if !info.is_empty() {
-        heading.append(&Info::new(info).button);
-    }
-    section.append(&heading);
-    section
-}
-
-pub fn present(parent: &impl IsA<gtk::Widget>, settings: Rc<RefCell<Config>>, connected: &[Mouse], save: Save) {
-    let navigation = adw::NavigationView::new();
-    let main = column();
-
-    let mice = section("Mice", "Switch a mouse off to leave it as your desktop sets it.");
-    let card = controls::boxed_list();
-    let list = entries(&settings.borrow(), connected);
-    if list.is_empty() {
-        let label = gtk::Label::builder()
-            .label("No mice have mousecurve attached")
-            .xalign(0.0)
-            .wrap(true)
-            .margin_top(controls::GAP)
-            .margin_bottom(controls::GAP)
-            .margin_start(12)
-            .margin_end(12)
-            .css_classes(["dim-label"])
-            .build();
-        card.append(&gtk::ListBoxRow::builder().activatable(false).selectable(false).child(&label).build());
-    }
-    let pages: Vec<adw::NavigationPage> = list.into_iter().map(|entry| mouse(entry, &settings, &save, &card)).collect();
-    let pushes = navigation.clone();
-    card.connect_row_activated(move |_, row| {
-        if let Some(page) = pages.get(row.index() as usize) {
-            pushes.push(page);
-        }
-    });
-    mice.append(&card);
-    main.append(&mice);
-
-    navigation.add(&page("Mice", &main));
-    let dialog = adw::Dialog::builder().title("Mice").content_width(480).child(&navigation).build();
-    dialog.present(Some(parent));
-}
-
-fn mouse(entry: Entry, settings: &Rc<RefCell<Config>>, save: &Save, card: &gtk::ListBox) -> adw::NavigationPage {
-    let current = settings.borrow().mouse(&entry.identity).cloned();
-    let name = title(&entry.identity);
-    let subtitle = format!(
-        "{} · {:04x}:{:04x}",
-        if entry.connected { "Connected" } else { "Not connected" },
-        entry.identity.vendor,
-        entry.identity.product
-    );
-    let switch = gtk::Switch::builder()
-        .active(current.as_ref().is_none_or(|mouse| mouse.enabled))
-        .valign(gtk::Align::Center)
-        .tooltip_text("Accelerate")
-        .build();
-    let suffix = gtk::Box::builder().spacing(12).build();
-    suffix.append(&switch);
-    suffix.append(&gtk::Image::builder().icon_name("go-next-symbolic").pixel_size(12).css_classes(["chevron"]).build());
-    let (row, _) = controls::header_row(&name, &subtitle, &suffix);
-    row.set_activatable(true);
-    card.append(&row);
-
     let timing = current.map(|mouse| mouse.timing).unwrap_or_default();
-    let dpi = SliderRow::new(
-        Spec::new(
-            "DPI",
-            "Lets one curve feel the same on mice with different sensors. 0 if unknown.",
-            (0.0, 64_000.0),
-            (0.0, 64_000.0),
-        )
-        .digits(0),
-        0.0,
-    );
-    dpi.hide_slider();
+    let dpi = spin_row(&DPI, 0.0);
     dpi.set_value(f64::from(timing.dpi));
-    let rate = SliderRow::new(
-        Spec::new("Polling Rate", "How often the mouse reports. 0 measures it.", (0.0, 8_000.0), (0.0, 8_000.0))
-            .digits(0)
-            .unit(" Hz"),
-        0.0,
-    );
-    rate.hide_slider();
+    let rate = spin_row(&POLLING_RATE, 0.0);
     rate.set_value(f64::from(timing.polling_rate));
-    let rows = controls::boxed_list();
-    rows.append(&dpi.row);
-    rows.append(&rate.row);
-    let overrides = section("Overrides", "");
-    overrides.append(&rows);
-    let content = column();
-    content.append(&overrides);
+    row.add_row(&dpi);
+    row.add_row(&rate);
 
-    let identity = Rc::new(entry.identity);
+    let identity = Rc::new(identity);
     let edit = {
         let settings = Rc::clone(settings);
         let save = Rc::clone(save);
@@ -159,18 +64,46 @@ fn mouse(entry: Entry, settings: &Rc<RefCell<Config>>, save: &Save, card: &gtk::
             save();
         })
     };
-    let on_toggle = Rc::clone(&edit);
-    switch.connect_active_notify(move |switch| {
-        let enabled = switch.is_active();
-        on_toggle(&|mouse| mouse.enabled = enabled);
+    let on_enable = Rc::clone(&edit);
+    row.connect_enable_expansion_notify(move |row| {
+        let enabled = row.enables_expansion();
+        on_enable(&|mouse| mouse.enabled = enabled);
     });
     let on_dpi = Rc::clone(&edit);
-    dpi.connect_changed(move |value| on_dpi(&|mouse| mouse.timing.dpi = value as u32));
-    rate.connect_changed(move |value| edit(&|mouse| mouse.timing.polling_rate = value as u32));
-    // Keeps the handlers alive as long as the page.
-    let page = page(&name, &content);
-    page.connect_destroy(move |_| {
-        let _ = (&dpi, &rate);
-    });
-    page
+    dpi.connect_value_notify(move |row| on_dpi(&|mouse| mouse.timing.dpi = row.value() as u32));
+    rate.connect_value_notify(move |row| edit(&|mouse| mouse.timing.polling_rate = row.value() as u32));
+    row
+}
+
+pub fn present(parent: &impl IsA<gtk::Widget>, settings: Rc<RefCell<Config>>, connected: &[Mouse], save: Save) {
+    let group = adw::PreferencesGroup::builder()
+        .title("Mice")
+        .header_suffix(&info("Switch a mouse off to leave it as your desktop sets it."))
+        .build();
+    let list = entries(&settings.borrow(), connected);
+    if list.is_empty() {
+        group.set_description(Some("No mice have mousecurve attached"));
+    }
+    for entry in list {
+        group.add(&mouse_row(entry, &settings, &save));
+    }
+    let clamp = adw::Clamp::builder()
+        .child(&group)
+        .width_request(360)
+        .margin_top(12)
+        .margin_bottom(24)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    // A preferences page's scrolled window asks for almost no height, so the
+    // dialog would start small and scroll; this one asks for its content.
+    let scroller = gtk::ScrolledWindow::builder()
+        .child(&clamp)
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .propagate_natural_height(true)
+        .build();
+    let view = adw::ToolbarView::builder().content(&scroller).build();
+    view.add_top_bar(&adw::HeaderBar::new());
+    let dialog = adw::Dialog::builder().title("Devices").child(&view).follows_content_size(true).build();
+    dialog.present(Some(parent));
 }
