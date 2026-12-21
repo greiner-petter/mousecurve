@@ -19,6 +19,8 @@ enum Command {
     AttachAll,
     #[command(about = "Detach from every mouse")]
     DetachAll,
+    #[command(about = "Give every mouse's curve to the seat's active user; runs when the active session changes")]
+    HandOver,
 }
 
 fn each(devices: impl IntoIterator<Item = String>, action: fn(&str) -> anyhow::Result<()>) -> anyhow::Result<()> {
@@ -38,13 +40,14 @@ fn hid_devices() -> anyhow::Result<Vec<String>> {
 
 fn run(command: Command) -> anyhow::Result<()> {
     if !Uid::effective().is_root() {
-        anyhow::bail!("loading BPF programs needs root; udev runs this for you");
+        anyhow::bail!("this needs root; udev and systemd run it for you");
     }
     match command {
         Command::Attach { device } => attach::attach(&device),
         Command::Detach { device } => attach::detach(&device),
         Command::AttachAll => each(hid_devices()?, attach::attach),
         Command::DetachAll => each(attached().into_iter().map(|mouse| mouse.device), attach::detach),
+        Command::HandOver => session::hand_over(),
     }
 }
 

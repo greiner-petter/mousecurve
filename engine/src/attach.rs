@@ -70,6 +70,7 @@ pub fn attach(device: &str) -> anyhow::Result<()> {
     let mut link = skel.maps.mousecurve.attach_struct_ops().with_context(|| format!("attaching to {device}"))?;
 
     open_pin_root()?;
+    let user = session::seat_user();
     let directory = engine::pin_directory(device);
     let pinned = (|| -> anyhow::Result<()> {
         fs::create_dir(&directory)?;
@@ -77,8 +78,7 @@ pub fn attach(device: &str) -> anyhow::Result<()> {
         link.pin(directory.join("link"))?;
         skel.maps.params.pin(directory.join("params"))?;
         skel.maps.stats.pin(directory.join("stats"))?;
-        set_mode(&directory.join("params"), 0o666)?;
-        set_mode(&directory.join("stats"), 0o644)?;
+        session::give(&directory, user.as_ref())?;
         Ok(())
     })();
     if let Err(error) = pinned {
@@ -86,7 +86,9 @@ pub fn attach(device: &str) -> anyhow::Result<()> {
         return Err(error.context(format!("pinning {}", directory.display())));
     }
     info!("attached to {device} ({})", engine::identity(device).map(|identity| identity.name).unwrap_or_default());
-    session::apply_for_active_user();
+    if let Some(user) = &user {
+        session::start_service(user);
+    }
     Ok(())
 }
 

@@ -1,5 +1,8 @@
 post_install() {
   /usr/lib/udev/mousecurve-engine attach-all
+  # pacman reloads systemd only after the transaction, too late to start the new path unit.
+  systemctl daemon-reload
+  systemctl start mousecurve-seat.path
 }
 
 post_upgrade() {
@@ -7,5 +10,6 @@ post_upgrade() {
 }
 
 pre_remove() {
+  systemctl stop mousecurve-seat.path
   /usr/lib/udev/mousecurve-engine detach-all
 }

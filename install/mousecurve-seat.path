@@ -1,0 +1,11 @@
+[Unit]
+Description=Hand mousecurve's curve to whoever uses the seat
+Documentation=https://github.com/greiner-petter/mousecurve
+
+[Path]
+# logind rewrites this, with ACTIVE_UID, whenever another session becomes active.
+PathChanged=/run/systemd/seats/seat0
+Unit=mousecurve-seat.service
+
+[Install]
+WantedBy=paths.target

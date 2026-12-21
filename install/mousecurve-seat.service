@@ -1,0 +1,9 @@
+[Unit]
+Description=Hand mousecurve's curve to whoever uses the seat
+Documentation=https://github.com/greiner-petter/mousecurve
+# Every session change starts it, so the default limit of 5 starts in 10 seconds would stop it for good.
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecStart=/usr/lib/udev/mousecurve-engine hand-over

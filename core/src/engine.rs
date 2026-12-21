@@ -7,7 +7,9 @@ use bytemuck::{Pod, Zeroable};
 use libbpf_rs::libbpf_sys::BPF_F_RDONLY;
 use libbpf_rs::{MapCore, MapFlags, MapHandle};
 use serde::Serialize;
+use std::fmt;
 use std::fs;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub const PIN_ROOT: &str = "/sys/fs/bpf/mousecurve";
@@ -236,8 +238,31 @@ pub fn attached() -> Vec<Mouse> {
     mice
 }
 
+#[derive(Debug)]
+pub struct NotAtSeat;
+
+impl fmt::Display for NotAtSeat {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("someone else is using this computer; your curve comes back when you switch back")
+    }
+}
+
+impl std::error::Error for NotAtSeat {}
+
+/// The engine gives each mouse's maps to the user at the seat; root reaches them anyway.
+fn ensure_at_seat(path: &Path) -> anyhow::Result<()> {
+    let owner = fs::metadata(path).with_context(|| format!("reading {}", path.display()))?.uid();
+    // /proc/self belongs to the effective user, which saves a libc call.
+    let me = fs::metadata("/proc/self").context("reading /proc/self")?.uid();
+    if me != 0 && me != owner {
+        return Err(NotAtSeat.into());
+    }
+    Ok(())
+}
+
 fn open_params(device: &str) -> anyhow::Result<MapHandle> {
     let path = pin_directory(device).join("params");
+    ensure_at_seat(&path)?;
     let map = MapHandle::from_pinned_path(&path).with_context(|| format!("opening {}", path.display()))?;
     if map.value_size() as usize != size_of::<Params>() {
         bail!("{device} runs a different version of the engine; reconnect the mouse");
@@ -265,6 +290,7 @@ pub fn reachable(device: &str) -> anyhow::Result<()> {
 
 pub fn stats(device: &str) -> anyhow::Result<Stats> {
     let path = pin_directory(device).join("stats");
+    ensure_at_seat(&path)?;
     let map = MapHandle::from_pinned_path_with_file_flags(&path, BPF_F_RDONLY)
         .with_context(|| format!("opening {}", path.display()))?;
     let value = map.lookup(&0u32.to_ne_bytes(), MapFlags::ANY)?.context("the stats map is empty")?;
