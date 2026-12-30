@@ -1,4 +1,4 @@
-use super::{ImportSummary, Imported, MouseIdentity, MouseSettings, validate_profile};
+use super::{Imported, MouseIdentity, MouseSettings, Source, validate_profile};
 use crate::accel::{AccelArgs, CapMode, Mode, Profile, SpeedArgs, Vec2};
 use anyhow::{Context, bail};
 use serde_json::Value;
@@ -65,7 +65,7 @@ fn curve(raw: &Value) -> anyhow::Result<AccelArgs> {
     })
 }
 
-fn profile(raw: &Value) -> anyhow::Result<Profile> {
+fn convert(raw: &Value) -> anyhow::Result<Profile> {
     let d = Profile::default();
     let none = Value::Null;
     let speed = raw.get("Input speed calculation parameters").unwrap_or(&none);
@@ -132,15 +132,23 @@ fn mouse(raw: &Value) -> Option<MouseSettings> {
     Some(device_config(raw.get("config").unwrap_or(&Value::Null), identity))
 }
 
-fn left_out(raw: &Value) -> Vec<String> {
-    let defaults = raw.get("defaultDeviceConfig").unwrap_or(&Value::Null);
-    let defaults = device_config(defaults, MouseIdentity::default());
-    let profiles = raw.get("profiles").and_then(Value::as_array).map_or(0, Vec::len);
+fn name(profile: &Value) -> &str {
+    profile.get("name").and_then(Value::as_str).filter(|name| !name.is_empty()).unwrap_or(Source::RawAccel.name())
+}
+
+fn profile(raw: &Value) -> anyhow::Result<Profile> {
+    let context = || format!("profile \"{}\"", name(raw));
+    let profile = convert(raw).with_context(context)?;
+    validate_profile(&profile).with_context(context)?;
+    Ok(profile)
+}
+
+fn left_out_defaults(raw: &Value) -> Vec<String> {
+    let defaults = device_config(raw.get("defaultDeviceConfig").unwrap_or(&Value::Null), MouseIdentity::default());
     [
         (defaults.dpi > 0, format!("the default DPI of {}", defaults.dpi)),
         (defaults.polling_rate > 0, format!("the default polling rate of {} Hz", defaults.polling_rate)),
         (!defaults.enabled, "switching mice off by default".to_owned()),
-        (profiles > 1, "all profiles after the first".to_owned()),
     ]
     .into_iter()
     .filter_map(|(present, setting)| present.then_some(setting))
@@ -149,11 +157,20 @@ fn left_out(raw: &Value) -> Vec<String> {
 
 pub fn import(json: &str) -> anyhow::Result<Imported> {
     let raw: Value = serde_json::from_str(json).context("this is not a Raw Accel settings file")?;
-    let first = raw.get("profiles").and_then(|profiles| profiles.get(0)).context("the file has no curve in it")?;
-    let name = first.get("name").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let curve = profile(first)
-        .and_then(|curve| validate_profile(&curve).map(|()| curve))
-        .with_context(|| format!("profile \"{name}\""))?;
-    let mice = raw.get("devices").and_then(Value::as_array).into_iter().flatten().filter_map(mouse).collect();
-    Ok(Imported { summary: ImportSummary { name, left_out: left_out(&raw) }, curve, mice })
+    let list = |key| raw.get(key).and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+    let (first, others) = list("profiles").split_first().context("the file has no curve in it")?;
+    let mut profiles = vec![(name(first).to_owned(), profile(first)?)];
+    let mut left_out = left_out_defaults(&raw);
+    for other in others {
+        match profile(other) {
+            Ok(profile) => profiles.push((name(other).to_owned(), profile)),
+            Err(error) => left_out.push(format!("{error:#}")),
+        }
+    }
+    let devices = list("devices");
+    let chosen = |device: &Value| device.get("profile").and_then(Value::as_str).map(str::to_owned);
+    if devices.iter().filter_map(chosen).any(|chosen| others.iter().any(|other| name(other) == chosen)) {
+        left_out.push("the choice of a profile for each mouse".to_owned());
+    }
+    Ok(Imported { profiles, mice: devices.iter().filter_map(mouse).collect(), left_out })
 }

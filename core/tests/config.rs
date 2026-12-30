@@ -13,8 +13,14 @@ fn identity(vendor: u16, product: u16, name: &str) -> MouseIdentity {
     MouseIdentity { vendor, product, name: name.into() }
 }
 
+fn with_profile(profile: Profile) -> Config {
+    let mut config = Config::default();
+    *config.profiles.current_mut() = profile;
+    config
+}
+
 fn with_curve(args: AccelArgs) -> Config {
-    Config { curve: Profile { accel_x: args, ..Profile::default() }, ..Config::default() }
+    with_profile(Profile { accel_x: args, ..Profile::default() })
 }
 
 #[test]
@@ -58,14 +64,11 @@ fn a_cap_keeps_only_the_values_it_uses() {
 
 #[test]
 fn separate_curves_are_horizontal_and_vertical() {
-    let config = Config {
-        curve: Profile {
-            speed: SpeedArgs { whole: false, ..SpeedArgs::default() },
-            accel_x: AccelArgs { mode: Mode::Jump, ..AccelArgs::default() },
-            ..Profile::default()
-        },
-        ..Config::default()
-    };
+    let config = with_profile(Profile {
+        speed: SpeedArgs { whole: false, ..SpeedArgs::default() },
+        accel_x: AccelArgs { mode: Mode::Jump, ..AccelArgs::default() },
+        ..Profile::default()
+    });
     let text = config.text().unwrap();
     assert!(text.contains("[profiles.Default.horizontal]\ntype = \"jump\"\n"));
     assert!(text.contains("[profiles.Default.vertical]\ntype = \"off\"\n"));
@@ -98,11 +101,59 @@ fn invalid_values_name_their_setting() {
 }
 
 #[test]
-fn newer_files_and_several_profiles_are_refused() {
+fn newer_files_are_refused() {
     assert!(Config::parse("version = 2\n").is_err());
+}
+
+#[test]
+fn one_of_several_profiles_is_in_use() {
+    let text = "version = 1\nprofile = \"B\"\n\n[profiles.A]\n\n[profiles.B]\nsensitivity = 2.0\n";
+    let config = Config::parse(text).unwrap();
+    assert_eq!((config.profiles.name(), config.profiles.current().sensitivity), ("B", 2.0));
+    assert_eq!(config.text().unwrap(), text);
+}
+
+#[test]
+fn the_profile_in_use_is_never_a_guess() {
+    assert_eq!(Config::parse("[profiles.Gaming]\n").unwrap().profiles.name(), "Gaming");
     assert!(Config::parse("[profiles.A]\n[profiles.B]\n").is_err());
     assert!(Config::parse("profile = \"B\"\n[profiles.A]\n").is_err());
-    assert_eq!(Config::parse("[profiles.Gaming]\n").unwrap().profile, "Gaming");
+    assert!(Config::parse("profile = \"B\"\n").is_err());
+}
+
+#[test]
+fn profiles_that_are_not_in_use_are_checked_too() {
+    let (_directory, path) = scratch();
+    let error = Config::parse("profile = \"A\"\n[profiles.A]\n[profiles.B]\nsensitivity = inf\n").unwrap_err();
+    assert_eq!(format!("{error:#}"), "profiles.B: sensitivity must be a finite number");
+    let mut config = Config::default();
+    config.profiles.add("B", Profile { sensitivity: f64::NAN, ..Profile::default() });
+    assert!(config.save(&path).is_err());
+    assert!(!path.exists());
+}
+
+#[test]
+fn profiles_can_be_added_selected_renamed_and_removed() {
+    let mut profiles = Config::default().profiles;
+    let fast = Profile { sensitivity: 2.0, ..Profile::default() };
+    assert_eq!(profiles.add("Default", fast.clone()), "Default 2");
+    assert_eq!(profiles.add("Default", fast.clone()), "Default 3");
+    assert_eq!(profiles.name(), "Default");
+
+    profiles.select("Default 2").unwrap();
+    assert_eq!(profiles.current(), &fast);
+    assert!(profiles.select("Missing").is_err());
+
+    profiles.rename("Default 2", "Fast").unwrap();
+    assert_eq!((profiles.name(), profiles.current()), ("Fast", &fast));
+    profiles.rename("Fast", "Fast").unwrap();
+    assert!(profiles.rename("Fast", "Default").is_err());
+    assert!(profiles.rename("Missing", "New").is_err());
+
+    assert!(profiles.remove("Fast").is_err());
+    assert!(profiles.remove("Missing").is_err());
+    profiles.remove("Default").unwrap();
+    assert_eq!(profiles.iter().map(|(name, _)| name).collect::<Vec<_>>(), ["Default 3", "Fast"]);
 }
 
 #[test]

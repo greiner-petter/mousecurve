@@ -190,7 +190,7 @@ fn curve_color(axis: Axis, separate: bool, accent: (f64, f64, f64)) -> (f64, f64
 
 impl Graph {
     fn profile(&self) -> std::cell::Ref<'_, Profile> {
-        std::cell::Ref::map(self.config.borrow(), |config| &config.curve)
+        std::cell::Ref::map(self.config.borrow(), |config| config.profiles.current())
     }
 
     pub fn new(config: Rc<RefCell<Config>>) -> Rc<Self> {

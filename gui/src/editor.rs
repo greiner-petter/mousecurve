@@ -483,7 +483,7 @@ impl Editor {
     }
 
     fn profile(&self) -> std::cell::Ref<'_, Profile> {
-        std::cell::Ref::map(self.config.borrow(), |config| &config.curve)
+        std::cell::Ref::map(self.config.borrow(), |config| config.profiles.current())
     }
 
     fn on<T: 'static>(self: &Rc<Self>, action: impl Fn(&Self, T) + 'static) -> impl Fn(T) + 'static {
@@ -538,7 +538,7 @@ impl Editor {
             let separate = name != AXES[1];
             {
                 let mut config = editor.config.borrow_mut();
-                let profile = &mut config.curve;
+                let profile = config.profiles.current_mut();
                 if separate && profile.speed.whole && profile.accel_y == AccelArgs::default() {
                     profile.accel_y = profile.accel_x.clone();
                 }
@@ -560,7 +560,7 @@ impl Editor {
     }
 
     fn edit(&self, change: impl FnOnce(&mut Profile)) {
-        change(&mut self.config.borrow_mut().curve);
+        change(self.config.borrow_mut().profiles.current_mut());
         self.update_visibility();
         (self.changed)();
     }

@@ -127,7 +127,7 @@ pub fn apply(config: &Config) -> anyhow::Result<usize> {
             mice.push((id, mouse.into()));
         }
     }
-    write(&Params::new(&config.curve, config.active), &mice)?;
+    write(&Params::new(config.profiles.current(), config.active), &mice)?;
     Ok(file_names(LINKS).count())
 }
 

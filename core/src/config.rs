@@ -1,4 +1,5 @@
 mod file;
+mod profiles;
 mod rawaccel;
 mod validation;
 mod yeetmouse;
@@ -10,15 +11,14 @@ use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;
 use std::path::{Path, PathBuf};
 
+pub use profiles::Profiles;
 pub use validation::validate_profile;
 
 #[derive(Clone, Debug, PartialEq, SmartDefault)]
 pub struct Config {
     #[default(true)]
     pub active: bool,
-    #[default("Default".to_owned())]
-    pub profile: String,
-    pub curve: Profile,
+    pub profiles: Profiles,
     pub mice: Vec<MouseSettings>,
 }
 
@@ -81,14 +81,15 @@ impl Source {
 }
 
 pub struct ImportSummary {
-    pub name: String,
+    /// By the names they got here; the first is in use.
+    pub profiles: Vec<String>,
     pub left_out: Vec<String>,
 }
 
 struct Imported {
-    summary: ImportSummary,
-    curve: Profile,
+    profiles: Vec<(String, Profile)>,
     mice: Vec<MouseSettings>,
+    left_out: Vec<String>,
 }
 
 pub fn path() -> anyhow::Result<PathBuf> {
@@ -99,8 +100,14 @@ pub fn path() -> anyhow::Result<PathBuf> {
 impl Config {
     pub fn parse(text: &str) -> anyhow::Result<Self> {
         let config = toml::from_str::<file::File>(text)?.config()?;
-        validate_profile(&config.curve).with_context(|| format!("profiles.{}", config.profile))?;
+        config.validate()?;
         Ok(config)
+    }
+
+    fn validate(&self) -> anyhow::Result<()> {
+        self.profiles
+            .iter()
+            .try_for_each(|(name, profile)| validate_profile(profile).with_context(|| format!("profiles.{name}")))
     }
 
     pub fn load(path: &Path) -> anyhow::Result<Self> {
@@ -113,7 +120,7 @@ impl Config {
     }
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        validate_profile(&self.curve)?;
+        self.validate()?;
         storage::write(path, &self.text()?)
     }
 
@@ -134,12 +141,16 @@ impl Config {
             Source::RawAccel => rawaccel::import(text)?,
             Source::YeetMouse => yeetmouse::import(text)?,
         };
-        self.curve = imported.curve;
+        let profiles: Vec<String> =
+            imported.profiles.into_iter().map(|(name, profile)| self.profiles.add(&name, profile)).collect();
+        if let Some(first) = profiles.first() {
+            self.profiles.select(first)?;
+        }
         for mouse in imported.mice {
             if self.mouse(&mouse.identity).is_none() {
                 self.mice.push(mouse);
             }
         }
-        Ok(imported.summary)
+        Ok(ImportSummary { profiles, left_out: imported.left_out })
     }
 }

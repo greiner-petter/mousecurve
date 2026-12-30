@@ -6,7 +6,7 @@ use super::mice;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use mousecurve_core::accel::Profile;
-use mousecurve_core::config::{Config, Source, validate_profile};
+use mousecurve_core::config::{Config, Profiles, Source, validate_profile};
 use mousecurve_core::engine::{self, Mouse};
 use mousecurve_core::status::Status;
 use std::cell::{Cell, RefCell};
@@ -220,7 +220,7 @@ impl Window {
 
     fn profile_edited(self: &Rc<Self>) {
         self.graph.redraw();
-        let problem = validate_profile(&self.config.borrow().curve).err().map(|error| error.to_string());
+        let problem = validate_profile(self.config.borrow().profiles.current()).err().map(|error| error.to_string());
         if *self.curve_problem.borrow() != problem.clone().unwrap_or_default() {
             *self.curve_problem.borrow_mut() = problem.clone().unwrap_or_default();
             self.update_banner();
@@ -248,14 +248,19 @@ impl Window {
         }
     }
 
+    fn savable(&self) -> Config {
+        let mut config = self.config.borrow().clone();
+        if validate_profile(config.profiles.current()).is_err() {
+            config.profiles = self.saved.borrow().profiles.clone();
+        }
+        config
+    }
+
     fn write(&self) {
         if self.file_problem.borrow().is_some() {
             return;
         }
-        let mut config = self.config.borrow().clone();
-        if validate_profile(&config.curve).is_err() {
-            config.curve = self.saved.borrow().curve.clone();
-        }
+        let config = self.savable();
         if config == *self.saved.borrow() {
             return;
         }
@@ -306,25 +311,27 @@ impl Window {
     }
 
     fn reset_profile(self: Rc<Self>) {
-        if self.config.borrow().curve == Profile::default() {
+        let mut profiles = self.config.borrow().profiles.clone();
+        if *profiles.current() == Profile::default() {
             self.toast("Already at the defaults");
             return;
         }
-        self.replace_with_undo(Profile::default(), "Reset to the defaults");
+        *profiles.current_mut() = Profile::default();
+        self.replace_with_undo(profiles, "Reset to the defaults");
     }
 
-    fn replace_with_undo(self: &Rc<Self>, curve: Profile, message: &str) {
-        let before = self.config.borrow().curve.clone();
-        self.replace_curve(curve);
+    fn replace_with_undo(self: &Rc<Self>, profiles: Profiles, message: &str) {
+        let before = self.config.borrow().profiles.clone();
+        self.replace_profiles(profiles);
         let toast = adw::Toast::builder().title(message).button_label("_Undo").build();
         toast.connect_button_clicked(weak!(self, |window, _| {
-            window.replace_curve(before.clone());
+            window.replace_profiles(before.clone());
         }));
         self.toasts.add_toast(toast);
     }
 
-    fn replace_curve(self: &Rc<Self>, curve: Profile) {
-        self.config.borrow_mut().curve = curve;
+    fn replace_profiles(self: &Rc<Self>, profiles: Profiles) {
+        self.config.borrow_mut().profiles = profiles;
         self.editor.refresh();
         self.profile_edited();
     }
@@ -563,7 +570,7 @@ impl Window {
             dialog.set_initial_file(Some(&gio::File::for_path("/etc/yeetmouse.conf")));
         }
         let Ok(file) = dialog.open_future(Some(&self.window)).await else { return };
-        let mut imported = self.config.borrow().clone();
+        let mut imported = self.savable();
         let summary = file
             .load_contents_future()
             .await
@@ -577,11 +584,12 @@ impl Window {
             self.config.borrow_mut().mice = imported.mice;
             self.write();
         }
-        let mut message = format!("Imported “{}”", summary.name);
+        let names: Vec<String> = summary.profiles.iter().map(|name| format!("“{name}”")).collect();
+        let mut message = format!("Imported {}", names.join(", "));
         if !summary.left_out.is_empty() {
             message += &format!(" without {}", summary.left_out.join(", "));
         }
-        self.replace_with_undo(imported.curve, &message);
+        self.replace_with_undo(imported.profiles, &message);
     }
 
     fn show_about(self: Rc<Self>) {

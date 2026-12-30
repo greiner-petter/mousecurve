@@ -1,4 +1,4 @@
-use super::{ImportSummary, Imported, validate_profile};
+use super::{Imported, Source, validate_profile};
 use crate::accel::{AccelArgs, CapMode, Curve, Mode, Profile, Vec2};
 use anyhow::{Context, bail};
 use std::collections::HashMap;
@@ -181,16 +181,15 @@ pub fn import(text: &str) -> anyhow::Result<Imported> {
         let lookup_points = speeds.iter().map(|&x| [x, uncapped(x).min(limit)]).collect();
         AccelArgs { mode: Mode::Lookup, gain: false, lookup_points, ..AccelArgs::default() }
     };
-    let curve = Profile {
+    let profile = Profile {
         accel_x,
         sensitivity: sensitivity * pre_scale,
         yx_ratio: number("ratioyx", 1.0)?,
         rotation_degrees: number("rotation", 0.0)?,
         ..Profile::default()
     };
-    validate_profile(&curve).context("YeetMouse")?;
+    validate_profile(&profile).context(Source::YeetMouse.name())?;
     let snaps = number("as_threshold", 0.0)? > 0.0;
     let left_out = if snaps { vec!["angle snapping".to_owned()] } else { Vec::new() };
-    let summary = ImportSummary { name: "YeetMouse".to_owned(), left_out };
-    Ok(Imported { summary, curve, mice: Vec::new() })
+    Ok(Imported { profiles: vec![(Source::YeetMouse.name().to_owned(), profile)], mice: Vec::new(), left_out })
 }

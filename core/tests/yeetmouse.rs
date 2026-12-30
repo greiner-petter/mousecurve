@@ -12,7 +12,11 @@ struct Imported {
 fn import(text: &str) -> anyhow::Result<Imported> {
     let mut config = Config::default();
     let summary = config.import(Source::YeetMouse, text)?;
-    Ok(Imported { name: summary.name, left_out: summary.left_out, curve: config.curve })
+    Ok(Imported {
+        name: config.profiles.name().to_owned(),
+        left_out: summary.left_out,
+        curve: config.profiles.current().clone(),
+    })
 }
 
 /// YeetMouse's driver formulas (driver/accel_modes.c), as the reference.

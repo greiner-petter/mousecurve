@@ -46,9 +46,9 @@ enum Command {
     Speed,
     #[command(about = "Check a settings file, by default the one in use")]
     Check { file: Option<PathBuf> },
-    #[command(about = "Take the curve from a Raw Accel settings.json")]
+    #[command(about = "Add the profiles from a Raw Accel settings.json and use the first")]
     ImportRawaccel { file: PathBuf },
-    #[command(about = "Take the curve from a YeetMouse yeetmouse.conf")]
+    #[command(about = "Add the curve from a YeetMouse yeetmouse.conf as a profile and use it")]
     ImportYeetmouse { file: PathBuf },
     #[command(about = "Print the completion script for a shell")]
     Completions { shell: Shell },

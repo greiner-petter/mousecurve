@@ -1,4 +1,4 @@
-use super::{Config, MouseIdentity, MouseSettings};
+use super::{Config, MouseIdentity, MouseSettings, Profiles};
 use crate::accel::{AccelArgs, CapMode, Mode, Profile};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
@@ -303,8 +303,12 @@ impl File {
         Self {
             version: VERSION,
             active: (!config.active).then_some(false),
-            profile: None,
-            profiles: BTreeMap::from([(config.profile.clone(), ProfileFile::read(&config.curve))]),
+            profile: (config.profiles.iter().len() > 1).then(|| config.profiles.name().to_owned()),
+            profiles: config
+                .profiles
+                .iter()
+                .map(|(name, profile)| (name.to_owned(), ProfileFile::read(profile)))
+                .collect(),
             mice: config.mice.iter().filter_map(MouseFile::read).collect(),
         }
     }
@@ -316,26 +320,21 @@ impl File {
         if self.version != VERSION {
             bail!("there is no version {}; this mousecurve reads version {VERSION}", self.version);
         }
-        if self.profiles.len() > 1 {
-            bail!("there are {} profiles, and mousecurve can use only one so far", self.profiles.len());
-        }
-        let empty = ProfileFile::default();
-        let (name, profile) = match self.profiles.iter().next() {
-            Some((name, profile)) => (name.clone(), profile),
-            None => (Config::default().profile, &empty),
-        };
-        if let Some(wanted) = &self.profile
-            && *wanted != name
-        {
-            bail!("profile = \"{wanted}\", but there is no [profiles.{wanted}]");
-        }
-        let curve = profile.profile().with_context(|| format!("profiles.{name}"))?;
+        let profiles = self
+            .profiles
+            .iter()
+            .map(|(name, file)| {
+                let profile = file.profile().with_context(|| format!("profiles.{name}"))?;
+                Ok((name.clone(), profile))
+            })
+            .collect::<anyhow::Result<_>>()?;
+        let profiles = Profiles::new(profiles, self.profile.as_deref())?;
         let mice = self
             .mice
             .iter()
             .enumerate()
             .map(|(index, mouse)| mouse.mouse().with_context(|| format!("mouse {}", index + 1)))
             .collect::<anyhow::Result<_>>()?;
-        Ok(Config { active: self.active.unwrap_or(true), profile: name, curve, mice })
+        Ok(Config { active: self.active.unwrap_or(true), profiles, mice })
     }
 }

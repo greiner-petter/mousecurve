@@ -90,8 +90,8 @@ Open **mousecurve** from your app menu. Changes apply as you make them, and the 
 | `mousecurvectl on`, `off`, `toggle` | Switch acceleration; mice keep moving either way |
 | `mousecurvectl apply` | Apply the settings file to every mouse |
 | `mousecurvectl check [file]` | Check a settings file for mistakes |
-| `mousecurvectl import-rawaccel <file>` | Take the curve from a Raw Accel `settings.json` |
-| `mousecurvectl import-yeetmouse <file>` | Take the curve from a YeetMouse `yeetmouse.conf` |
+| `mousecurvectl import-rawaccel <file>` | Add the profiles from a Raw Accel `settings.json` and use the first |
+| `mousecurvectl import-yeetmouse <file>` | Add the curve from a YeetMouse `yeetmouse.conf` as a profile and use it |
 | `mousecurvectl speed` | Print your mouse's speed while it moves |
 | `mousecurvectl watch --format waybar` | Print the state whenever it changes, for status bars (`text`, `json` or `waybar`) |
 
@@ -114,6 +114,8 @@ id = "046d:c094"
 name = "Logitech G Pro X Superlight"
 dpi = 1600
 ```
+
+The file can hold several profiles. One is in use for all mice, chosen at the top of the file, such as `profile = "Gaming"` for `[profiles.Gaming]`.
 
 A misspelled or unknown setting is an error that names the line, rather than being ignored. `mousecurvectl check` shows it, and so does the app.
 

@@ -3,7 +3,7 @@ use mousecurve_core::accel::{CapMode, Mode};
 use mousecurve_core::config::{Config, MouseSettings, Source};
 
 struct Imported {
-    name: String,
+    names: Vec<String>,
     left_out: Vec<String>,
     curve: Profile,
     mice: Vec<MouseSettings>,
@@ -12,7 +12,12 @@ struct Imported {
 fn import(text: &str) -> anyhow::Result<Imported> {
     let mut config = Config::default();
     let summary = config.import(Source::RawAccel, text)?;
-    Ok(Imported { name: summary.name, left_out: summary.left_out, curve: config.curve, mice: config.mice })
+    Ok(Imported {
+        names: summary.profiles,
+        left_out: summary.left_out,
+        curve: config.profiles.current().clone(),
+        mice: config.mice,
+    })
 }
 
 const RAW_ACCEL_SETTINGS: &str = r#"{
@@ -91,7 +96,7 @@ const RAW_ACCEL_SETTINGS: &str = r#"{
 fn imports_raw_accel_settings() {
     let imported = import(RAW_ACCEL_SETTINGS).unwrap();
     let profile = &imported.curve;
-    assert_eq!(imported.name, "default");
+    assert_eq!(imported.names, ["default"]);
     assert_eq!(imported.left_out, ["the default DPI of 1600"]);
     assert_eq!(profile.accel_x.mode, Mode::Classic);
     assert_eq!(profile.accel_x.acceleration, 0.02);
@@ -114,12 +119,39 @@ fn rejects_invalid_json() {
 }
 
 #[test]
-fn only_the_first_profile_counts() {
-    let broken_second = RAW_ACCEL_SETTINGS.replacen(
+fn every_profile_that_works_is_imported() {
+    let text = RAW_ACCEL_SETTINGS.replacen(
         "\"profiles\": [",
-        "\"profiles\": [{ \"name\": \"first\" }, { \"name\": \"broken\", \"Output DPI\": 0.0 },",
+        "\"profiles\": [{ \"name\": \"first\" }, { \"name\": \"broken\", \"Degrees of angle snapping\": 90.0 },",
         1,
     );
-    assert_eq!(import(&broken_second).unwrap().name, "first");
-    assert!(import(&broken_second).unwrap().left_out.contains(&"all profiles after the first".to_owned()));
+    let imported = import(&text).unwrap();
+    assert_eq!(imported.names, ["first", "default"]);
+    assert_eq!(imported.curve, Profile::default());
+    assert_eq!(
+        imported.left_out,
+        [
+            "the default DPI of 1600",
+            "profile \"broken\": direction: angle_snapping must be between 0 and 45",
+            "the choice of a profile for each mouse",
+        ]
+    );
+}
+
+#[test]
+fn a_broken_first_profile_is_an_error() {
+    let text =
+        RAW_ACCEL_SETTINGS.replacen("\"Degrees of angle snapping\": 0.0", "\"Degrees of angle snapping\": 90.0", 1);
+    assert!(import(&text).is_err());
+}
+
+#[test]
+fn an_import_keeps_the_profiles_that_were_there() {
+    let mut config = Config::default();
+    config.profiles.rename("Default", "default").unwrap();
+    let summary = config.import(Source::RawAccel, RAW_ACCEL_SETTINGS).unwrap();
+    assert_eq!(summary.profiles, ["default 2"]);
+    assert_eq!((config.profiles.name(), config.profiles.current().sensitivity), ("default 2", 1.2));
+    config.profiles.select("default").unwrap();
+    assert_eq!(config.profiles.current(), &Profile::default());
 }

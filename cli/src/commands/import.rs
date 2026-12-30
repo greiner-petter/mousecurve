@@ -8,7 +8,10 @@ pub fn run(source: Source, file: &Path) -> anyhow::Result<()> {
     let mut config = Config::load(&config::path()?)?;
     let summary = config.import(source, &text)?;
     apply::save(&config)?;
-    println!("now using \"{}\"", summary.name);
+    println!("now using \"{}\"", config.profiles.name());
+    for name in summary.profiles.iter().skip(1) {
+        println!("also imported \"{name}\"");
+    }
     for setting in summary.left_out {
         eprintln!("warning: not imported: {setting}");
     }
