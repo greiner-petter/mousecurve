@@ -27,7 +27,7 @@ name = "mousecurve"
 maintainer = "greiner-petter"
 copyright = "greiner-petter"
 license-file = ["../LICENSE", "0"]
-extended-description = "Mouse acceleration in the kernel through HID-BPF, with Raw Accel compatible curves."
+extended-description = "Mouse acceleration for Linux, in the kernel through HID-BPF."
 section = "utils"
 depends = "$auto"
 maintainer-scripts = "../install/debian/"
@@ -50,7 +50,7 @@ assets = [
 # -p takes the crate's folder, though cargo generate-rpm --help says its name.
 [package.metadata.generate-rpm]
 name = "mousecurve"
-summary = "Mouse acceleration in the kernel through HID-BPF, with Raw Accel compatible curves"
+summary = "Mouse acceleration for Linux, in the kernel through HID-BPF"
 auto-req = "auto"
 assets = [
     { source = "target/release/mousecurve", dest = "/usr/bin/mousecurve", mode = "755" },

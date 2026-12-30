@@ -7,5 +7,5 @@ Exec=mousecurve
 Icon=input-mouse
 Terminal=false
 Categories=Settings;HardwareSettings;GTK;
-Keywords=mouse;acceleration;sensitivity;pointer;rawaccel;
+Keywords=mouse;acceleration;sensitivity;pointer;
 StartupNotify=true

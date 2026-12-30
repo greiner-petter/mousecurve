@@ -1,9 +1,9 @@
 BUILDDIR="$startdir/target/makepkg"
 
 pkgname=mousecurve
-pkgver=0.3.0
+pkgver=0.4.0
 pkgrel=1
-pkgdesc='Mouse acceleration in the kernel through HID-BPF, with Raw Accel compatible curves'
+pkgdesc='Mouse acceleration for Linux, in the kernel through HID-BPF'
 arch=('x86_64' 'aarch64')
 url='https://github.com/greiner-petter/mousecurve'
 license=('MIT')

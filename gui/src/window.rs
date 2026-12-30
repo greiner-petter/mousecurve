@@ -583,10 +583,6 @@ impl Window {
             .website(env!("CARGO_PKG_REPOSITORY"))
             .license_type(gtk::License::MitX11)
             .build();
-        about.add_credit_section(
-            Some("Curve math ported from"),
-            &["Raw Accel https://github.com/RawAccelOfficial/rawaccel"],
-        );
         about.present(Some(&self.window));
     }
 }

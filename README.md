@@ -1,11 +1,11 @@
 # mousecurve
 
-Mouse acceleration for Linux with the curves of [Raw Accel](https://github.com/RawAccelOfficial/rawaccel), running inside the kernel through [HID-BPF](https://docs.kernel.org/hid/hid-bpf.html).
+Mouse acceleration for Linux, without compromises. It runs inside the kernel through [HID-BPF](https://docs.kernel.org/hid/hid-bpf.html).
 
 - **No kernel module, no daemon, no virtual mouse.** A small HID-BPF program rewrites each report of your mouse before the rest of the system sees it, so games and desktops get the accelerated movement directly. Nothing has to keep running in the background.
-- **Raw Accel's curves and options:** Classic, Natural, Synchronous, Power, Jump, Lookup and Motivity; gain or sensitivity mode; caps; separate horizontal and vertical curves; smoothing; direction ratios, rotation and angle snapping; speed limits and anisotropy. The curve math is ported from Raw Accel.
-- **Imports** Raw Accel `settings.json` and YeetMouse `yeetmouse.conf`.
-- **Per mouse:** DPI and polling rate, or leave a mouse as your desktop sets it.
+- **Curves and options:** Classic, Natural, Synchronous, Power, Jump, Lookup and Motivity; gain or sensitivity mode; caps; separate horizontal and vertical curves; smoothing; direction ratios, rotation and angle snapping; speed limits and anisotropy.
+- **Bring your settings:** import them from Raw Accel or YeetMouse.
+- **Per mouse:** DPI (up to 100,000) and polling rate, or leave a mouse as your desktop sets it.
 - **Mice only:** trackpads keep the acceleration of your desktop.
 - **Per user:** each user has their own curve, and it follows whoever is at the computer.
 - **Anti-cheat friendly:** without a kernel module, it works with Easy Anti-Cheat on Linux. It was tested with Fortnite; that is not a promise for every game.
@@ -135,4 +135,4 @@ A misspelled or unknown setting is an error that names the line, rather than bei
 
 ## License
 
-MIT. The curve math is ported from [Raw Accel](https://github.com/RawAccelOfficial/rawaccel).
+MIT. [LICENSE](LICENSE) includes a third-party notice.
