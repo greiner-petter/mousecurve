@@ -1,14 +1,11 @@
 #pragma once
 #include <linux/types.h>
 
-#define TABLE_FIRST_OCTAVE (-4)
-#define TABLE_OCTAVES 13
+#define TABLE_FIRST_OCTAVE (-10)
+#define TABLE_OCTAVES 25
 #define TABLE_STEPS_BITS 6
 #define TABLE_STEPS (1 << TABLE_STEPS_BITS)
 #define TABLE_ENTRIES (TABLE_OCTAVES * TABLE_STEPS + 1)
-
-#define NORM_STEPS_BITS 8
-#define NORM_STEPS (1 << NORM_STEPS_BITS)
 
 #define MAX_MICE 256
 
@@ -29,8 +26,8 @@ struct filter {
 	__u32 reserved;
 };
 
-struct sensitivity_table {
-	__s32 sensitivity_q16[TABLE_ENTRIES];
+struct table {
+	__s32 values_q16[TABLE_ENTRIES];
 };
 
 struct params {
@@ -50,8 +47,8 @@ struct params {
 	struct filter motion_filter;
 	__u32 active;
 	__u32 whole;
-	struct sensitivity_table tables[2];
-	__u32 norm_factors_q16[NORM_STEPS + 1];
+	struct table sensitivities[2];
+	struct table norm_factors;
 	__u32 reserved;
 };
 

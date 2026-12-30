@@ -34,7 +34,7 @@ VERIFIED_SEPARATELY __s64 update_average(struct average *average __arg_nonnull,
 	__s64 highest = previous > 0 || value_q16 > 0 ? AVERAGE_LIMIT_Q16 : 0;
 	__s64 total = clamp(move_towards(expected, value_q16, speed->total_halvings_per_ms_q24, time_q16), lowest,
 			    highest);
-	__s64 new_trend = clamp(((total - previous) << 16) / time_q16, -TREND_LIMIT_Q16, TREND_LIMIT_Q16);
+	__s64 new_trend = clamp((total - previous) * ONE_Q16 / time_q16, -TREND_LIMIT_Q16, TREND_LIMIT_Q16);
 
 	average->total_q16 = total;
 	average->trend_q16 = clamp(move_towards(trend, new_trend, speed->trend_halvings_per_ms_q24, time_q16),

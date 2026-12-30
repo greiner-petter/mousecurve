@@ -85,14 +85,15 @@ impl Random {
 
     pub fn profile(&mut self) -> Profile {
         loop {
+            let highest_norm = self.pick(&[0.2, 20.0]);
             let profile = Profile {
-                domain_weights: Vec2::new(self.sometimes(1.0, 0.3, 3.0), self.sometimes(1.0, 0.3, 3.0)),
+                domain_weights: Vec2::new(self.sometimes(1.0, 0.01, 100.0), self.sometimes(1.0, 0.01, 100.0)),
                 range_weights: Vec2::new(self.sometimes(1.0, 0.0, 2.0), self.sometimes(1.0, 0.0, 2.0)),
                 accel_x: self.curve(),
                 accel_y: self.curve(),
                 speed: SpeedArgs {
                     whole: self.flag(),
-                    lp_norm: self.sometimes(2.0, 1.0, 20.0),
+                    lp_norm: self.sometimes(2.0, 0.1, highest_norm),
                     input_smooth_halflife: self.sometimes(0.0, 0.3, 20.0),
                     scale_smooth_halflife: self.sometimes(0.0, 0.3, 20.0),
                     output_smooth_halflife: self.sometimes(0.0, 0.3, 20.0),

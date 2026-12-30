@@ -3,11 +3,11 @@ use crate::config::{MouseIdentity, MouseSettings};
 use bytemuck::{Pod, Zeroable};
 
 const TABLE_STEPS: usize = 64;
-const TABLE_OCTAVES: usize = 13;
-const TABLE_FIRST_OCTAVE: i32 = -4;
+const TABLE_OCTAVES: usize = 25;
+const TABLE_FIRST_OCTAVE: i32 = -10;
 const TABLE_ENTRIES: usize = TABLE_OCTAVES * TABLE_STEPS + 1;
+type Table = [i32; TABLE_ENTRIES];
 
-const NORM_STEPS: usize = 256;
 const MAX_HALVINGS_PER_MS: f64 = 4096.0;
 
 const Q16: f64 = 65_536.0;
@@ -15,6 +15,7 @@ const Q24: f64 = 16_777_216.0;
 const Q30: f64 = 1_073_741_824.0;
 const NS_PER_SECOND: u64 = 1_000_000_000;
 const MAX_SCALE: f64 = 256.0;
+const MAX_NORM_FACTOR: f64 = 32_767.0;
 const MAX_WEIGHT: f64 = 1024.0;
 const MAX_DPI_FACTOR: f64 = 16.0;
 const MAX_LIMIT_SPEED: f64 = 65_536.0;
@@ -59,8 +60,8 @@ pub struct Params {
     pub motion_filter: Filter,
     pub active: u32,
     pub whole: u32,
-    pub sensitivity_tables_q16: [[i32; TABLE_ENTRIES]; 2],
-    pub norm_factors_q16: [u32; NORM_STEPS + 1],
+    pub sensitivities_q16: [Table; 2],
+    pub norm_factors_q16: Table,
     pub reserved: u32,
 }
 
@@ -97,30 +98,30 @@ fn q16(value: f64, limit: f64) -> i64 {
     (value.clamp(-limit, limit) * Q16).round() as i64
 }
 
-fn table_speeds() -> impl Iterator<Item = f64> {
+fn table_positions() -> impl Iterator<Item = f64> {
     (0..TABLE_ENTRIES).map(|k| {
         2f64.powi(TABLE_FIRST_OCTAVE + (k / TABLE_STEPS) as i32) * (1.0 + (k % TABLE_STEPS) as f64 / TABLE_STEPS as f64)
     })
 }
 
-fn sensitivity_table(args: &AccelArgs) -> [i32; TABLE_ENTRIES] {
-    let curve = Curve::new(args);
+fn table(limit: f64, value: impl Fn(f64) -> f64) -> Table {
     let mut table = [0; TABLE_ENTRIES];
-    for (entry, speed) in table.iter_mut().zip(table_speeds()) {
-        *entry = q16(curve.sensitivity(speed), MAX_SCALE) as i32;
+    for (entry, position) in table.iter_mut().zip(table_positions()) {
+        *entry = q16(value(position), limit) as i32;
     }
     table
 }
 
-fn norm_factors(lp_norm: f64) -> [u32; NORM_STEPS + 1] {
-    let only_larger_axis = lp_norm <= 0.0 || lp_norm >= MAX_LP_NORM;
-    let mut factors = [0; NORM_STEPS + 1];
-    for (step, entry) in factors.iter_mut().enumerate() {
-        let ratio = step as f64 / NORM_STEPS as f64;
-        let factor = if only_larger_axis { 1.0 } else { (1.0 + ratio.powf(lp_norm)).powf(lp_norm.recip()) };
-        *entry = q16(factor, MAX_SCALE) as u32;
-    }
-    factors
+fn sensitivity_table(args: &AccelArgs) -> Table {
+    let curve = Curve::new(args);
+    table(MAX_SCALE, |speed| curve.sensitivity(speed))
+}
+
+fn norm_factors(lp_norm: f64) -> Table {
+    let only_larger_axis = lp_norm >= MAX_LP_NORM;
+    table(MAX_NORM_FACTOR, |larger_to_smaller| {
+        if only_larger_axis { 1.0 } else { (1.0 + larger_to_smaller.powf(-lp_norm)).powf(lp_norm.recip()) }
+    })
 }
 
 fn halvings_per_ms(halflife: f64) -> (f64, f64) {
@@ -169,7 +170,7 @@ impl Params {
             motion_filter: filter(profile.speed.output_smooth_halflife, Some(OUTPUT_TREND_HALFLIFE)),
             active: u32::from(active),
             whole: u32::from(profile.speed.whole),
-            sensitivity_tables_q16: [sensitivity_table(&profile.accel_x), sensitivity_table(&profile.accel_y)],
+            sensitivities_q16: [sensitivity_table(&profile.accel_x), sensitivity_table(&profile.accel_y)],
             norm_factors_q16: norm_factors(profile.speed.lp_norm),
             reserved: 0,
         }

@@ -7,9 +7,11 @@ const MAX_LP_NORM: f64 = 16.0;
 const NORMALIZED_DPI: f64 = 1000.0;
 const SHORTEST_INTERVAL_MS: f64 = 1.0 / 16.0;
 const LONGEST_INTERVAL_MS: f64 = 100.0;
-const SLOWEST_IN_TABLE: f64 = 1.0 / 16.0;
-const FASTEST_IN_TABLE: f64 = 512.0;
-const HIGHEST_IN_TABLE: f64 = 256.0;
+const SLOWEST_IN_TABLE: f64 = 1.0 / 1024.0;
+const FASTEST_IN_TABLE: f64 = 32_768.0;
+const HIGHEST_SENSITIVITY: f64 = 256.0;
+const LARGEST_AVERAGE: f64 = 65_536.0;
+const LONGEST_MOTION: f64 = 32_768.0;
 const INPUT_TREND_HALFLIFE: f64 = 1.25;
 const OUTPUT_TREND_HALFLIFE: f64 = 0.7;
 const TREND_DAMPENING: f64 = 0.75;
@@ -18,6 +20,7 @@ const TREND_DAMPENING: f64 = 0.75;
 struct Average {
     kept_per_ms: f64,
     trend_kept_per_ms: f64,
+    largest: f64,
     total: f64,
     trend: f64,
 }
@@ -26,11 +29,11 @@ impl Average {
     fn update(&mut self, value: f64, time: f64) -> f64 {
         let previous = self.total;
         let trend = self.trend * TREND_DAMPENING;
-        let expected = previous + trend * time;
-        let lowest = if previous < 0.0 || value < 0.0 { f64::NEG_INFINITY } else { 0.0 };
-        let highest = if previous > 0.0 || value > 0.0 { f64::INFINITY } else { 0.0 };
+        let expected = (previous + trend * time).clamp(-self.largest, self.largest);
+        let lowest = if previous < 0.0 || value < 0.0 { -self.largest } else { 0.0 };
+        let highest = if previous > 0.0 || value > 0.0 { self.largest } else { 0.0 };
         self.total = (value + (expected - value) * self.kept_per_ms.powf(time)).clamp(lowest, highest);
-        let new_trend = (self.total - previous) / time;
+        let new_trend = ((self.total - previous) / time).clamp(-self.largest, self.largest);
         self.trend = new_trend + (trend - new_trend) * self.trend_kept_per_ms.powf(time);
         self.total
     }
@@ -39,7 +42,7 @@ impl Average {
 struct Filter(Option<[Average; 2]>);
 
 impl Filter {
-    fn new(halflife: f64, trend_halflife: Option<f64>) -> Self {
+    fn new(halflife: f64, trend_halflife: Option<f64>, largest: f64) -> Self {
         let kept_per_ms = |halflife: f64| {
             let window = 0.5f64.powf(halflife.recip());
             [window, 1.0 - (1.0 - window).sqrt()]
@@ -47,13 +50,19 @@ impl Filter {
         let trends = trend_halflife.map_or([1.0; 2], kept_per_ms);
         Self((halflife > 0.0).then(|| {
             let totals = kept_per_ms(halflife);
-            [0, 1].map(|i| Average { kept_per_ms: totals[i], trend_kept_per_ms: trends[i], ..Average::default() })
+            [0, 1].map(|i| Average {
+                kept_per_ms: totals[i],
+                trend_kept_per_ms: trends[i],
+                largest,
+                ..Average::default()
+            })
         }))
     }
 
     fn smooth(&mut self, value: f64, time: f64) -> f64 {
         match &mut self.0 {
             Some([window, cutoff]) => {
+                let value = value.clamp(-window.largest, window.largest);
                 let (window, cutoff) = (window.update(value, time), cutoff.update(value, time));
                 window.clamp(cutoff.min(0.0), cutoff.max(0.0))
             }
@@ -71,8 +80,8 @@ struct Axis {
 impl Axis {
     fn sensitivity(&mut self, speed: f64, weight: f64, time: f64) -> f64 {
         let speed = self.speed.smooth(speed, time).clamp(SLOWEST_IN_TABLE, FASTEST_IN_TABLE);
-        let change = self.curve.sensitivity(speed).clamp(-HIGHEST_IN_TABLE, HIGHEST_IN_TABLE) - 1.0;
-        self.sensitivity.smooth(1.0 + change * weight, time)
+        let change = self.curve.sensitivity(speed).clamp(-HIGHEST_SENSITIVITY, HIGHEST_SENSITIVITY) - 1.0;
+        self.sensitivity.smooth((1.0 + change * weight).clamp(-HIGHEST_SENSITIVITY, HIGHEST_SENSITIVITY), time)
     }
 }
 
@@ -94,16 +103,21 @@ pub struct Reference {
 impl Reference {
     pub fn new(profile: &Profile, mouse: &MouseSettings, limit: i32) -> Self {
         let smoothing = &profile.speed;
+        let dpi_factor = if mouse.dpi > 0 { NORMALIZED_DPI / f64::from(mouse.dpi) } else { 1.0 };
         let axis = |args| Axis {
             curve: Curve::new(args),
-            speed: Filter::new(smoothing.input_smooth_halflife, Some(INPUT_TREND_HALFLIFE)),
-            sensitivity: Filter::new(smoothing.scale_smooth_halflife, None),
+            speed: Filter::new(smoothing.input_smooth_halflife, Some(INPUT_TREND_HALFLIFE), LARGEST_AVERAGE),
+            sensitivity: Filter::new(smoothing.scale_smooth_halflife, None, LARGEST_AVERAGE),
         };
         Self {
             axes: [axis(&profile.accel_x), axis(&profile.accel_y)],
-            motion: Filter::new(smoothing.output_smooth_halflife, Some(OUTPUT_TREND_HALFLIFE)),
+            motion: Filter::new(
+                smoothing.output_smooth_halflife,
+                Some(OUTPUT_TREND_HALFLIFE),
+                LARGEST_AVERAGE / dpi_factor,
+            ),
             profile: profile.clone(),
-            dpi_factor: if mouse.dpi > 0 { NORMALIZED_DPI / f64::from(mouse.dpi) } else { 1.0 },
+            dpi_factor,
             report_interval_ms: if mouse.polling_rate > 0 { 1000.0 / f64::from(mouse.polling_rate) } else { 0.0 },
             limit: f64::from(limit),
             elapsed_ms: 0.0,
@@ -147,7 +161,8 @@ impl Reference {
             motion = motion.clamp_length(p.speed_min / counts_to_speed, p.speed_max / counts_to_speed);
         }
 
-        let speed = (motion * counts_to_speed * p.domain_weights).abs();
+        let speed = (motion * counts_to_speed * p.domain_weights).abs().min(Vec2::splat(FASTEST_IN_TABLE));
+        let longest = LONGEST_MOTION / self.dpi_factor;
         let mut sensitivity = 1.0;
         if p.speed.whole {
             let axis = &mut self.axes[0];
@@ -155,13 +170,17 @@ impl Reference {
             sensitivity = axis.sensitivity(norm(speed, p.speed.lp_norm), weight, time);
         } else {
             for (i, axis) in self.axes.iter_mut().enumerate() {
-                motion[i] *= axis.sensitivity(speed[i], p.range_weights[i], time);
+                motion[i] = (motion[i] * axis.sensitivity(speed[i], p.range_weights[i], time)).clamp(-longest, longest);
             }
         }
-        let length = motion.length();
-        let smoothed = self.motion.smooth(length * sensitivity, time);
-        if length > 0.0 {
-            motion *= smoothed / length;
+        if self.motion.0.is_none() {
+            motion = (motion * sensitivity).clamp(Vec2::splat(-longest), Vec2::splat(longest));
+        } else {
+            let length = motion.length();
+            let smoothed = self.motion.smooth((length * sensitivity).clamp(-longest, longest), time);
+            if length > 0.0 {
+                motion *= smoothed / length;
+            }
         }
 
         let ratios = Vec2::new(
