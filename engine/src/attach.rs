@@ -23,6 +23,10 @@ pub fn attach(device: &str) -> anyhow::Result<()> {
     if !sysfs.join("driver").exists() {
         return Ok(());
     }
+    // Detaches because "add" can come while the driver is still creating the input devices that tell.
+    if engine::is_trackpad(&sysfs) {
+        return detach(device);
+    }
     let descriptor = fs::read(sysfs.join("report_descriptor")).with_context(|| format!("reading {device}"))?;
     let Some(layout) = layout::find(&descriptor).with_context(|| format!("reading {device}'s reports"))? else {
         return Ok(());

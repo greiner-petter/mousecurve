@@ -6,6 +6,7 @@ Mouse acceleration for Linux with the curves of [Raw Accel](https://github.com/R
 - **Raw Accel's curves and options:** Classic, Natural, Synchronous, Power, Jump, Lookup and Motivity; gain or sensitivity mode; caps; separate horizontal and vertical curves; smoothing; direction ratios, rotation and angle snapping; speed limits and anisotropy. The curve math is ported from Raw Accel.
 - **Imports** Raw Accel `settings.json` and YeetMouse `yeetmouse.conf`.
 - **Per mouse:** DPI and polling rate, or leave a mouse as your desktop sets it.
+- **Mice only:** trackpads keep the acceleration of your desktop.
 - **Per user:** each user has their own curve, and it follows whoever is at the computer.
 - **Anti-cheat friendly:** without a kernel module, it works with Easy Anti-Cheat on Linux. It was tested with Fortnite; that is not a promise for every game.
 
