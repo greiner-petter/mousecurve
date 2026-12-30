@@ -1,5 +1,4 @@
 use mousecurve_core::accel::{AccelArgs, Mode, Profile, SpeedArgs, validate_profile};
-use mousecurve_core::config::Config;
 
 #[test]
 fn default_profile_is_valid() {
@@ -44,11 +43,4 @@ fn non_finite_numbers_are_rejected() {
     let mut profile = Profile::default();
     profile.accel_x.cap.y = f64::INFINITY;
     assert_eq!(validate_profile(&profile).unwrap_err().to_string(), "accel_x.cap must be a finite number");
-}
-
-#[test]
-fn timing_range_must_be_ordered() {
-    let text = "[[mouse]]\nid = \"0001:0002\"\nmin_time_ms = 5.0\nmax_time_ms = 1.0\n";
-    let error = Config::parse(text).unwrap_err();
-    assert_eq!(format!("{error:#}"), "mouse 0001:0002: max_time_ms is below min_time_ms");
 }

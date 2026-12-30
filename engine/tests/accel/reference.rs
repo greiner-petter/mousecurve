@@ -1,8 +1,14 @@
-use crate::accel::smoothing::Smoothing;
-use crate::accel::{Curve, Profile, Vec2};
+//! Raw Accel's math in floating point, to compare the kernel program's integers with.
+use crate::smoothing::Smoothing;
+use glam::IVec2;
+use mousecurve_core::accel::{Curve, Profile, Vec2};
+use mousecurve_core::config::MouseSettings;
 use std::f64::consts::{FRAC_2_PI, FRAC_PI_2};
 
-pub(crate) const MAX_LP_NORM: f64 = 16.0;
+const MAX_LP_NORM: f64 = 16.0;
+const NORMALIZED_DPI: f64 = 1000.0;
+const TIME_MIN_MS: f64 = 1000.0 / 8000.0 / 2.0;
+const TIME_MAX_MS: f64 = 100.0;
 
 fn norm(velocity: Vec2, p: f64) -> f64 {
     if p <= 0.0 || p >= MAX_LP_NORM {
@@ -14,7 +20,7 @@ fn norm(velocity: Vec2, p: f64) -> f64 {
     }
 }
 
-pub struct Accelerator {
+struct Accelerator {
     profile: Profile,
     rotation: Vec2,
     curves: [Curve; 2],
@@ -22,7 +28,7 @@ pub struct Accelerator {
 }
 
 impl Accelerator {
-    pub fn new(profile: &Profile) -> Self {
+    fn new(profile: &Profile) -> Self {
         Self {
             rotation: Vec2::from_angle(profile.rotation_degrees.to_radians()),
             curves: [Curve::new(&profile.accel_x), Curve::new(&profile.accel_y)],
@@ -31,7 +37,7 @@ impl Accelerator {
         }
     }
 
-    pub fn apply(&mut self, input: Vec2, dpi_factor: f64, time: f64) -> Vec2 {
+    fn apply(&mut self, input: Vec2, dpi_factor: f64, time: f64) -> Vec2 {
         if input == Vec2::ZERO {
             return input;
         }
@@ -83,5 +89,36 @@ impl Accelerator {
             input.y *= p.ud_ratio;
         }
         input
+    }
+}
+
+pub struct Motion {
+    pub counts: IVec2,
+    pub input_speed: f64,
+}
+
+pub struct Pipeline {
+    accelerator: Accelerator,
+    dpi_factor: f64,
+    time_min: f64,
+    carry: Vec2,
+}
+
+impl Pipeline {
+    pub fn new(profile: &Profile, mouse: &MouseSettings) -> Self {
+        Self {
+            accelerator: Accelerator::new(profile),
+            dpi_factor: if mouse.dpi > 0 { NORMALIZED_DPI / f64::from(mouse.dpi) } else { 1.0 },
+            time_min: if mouse.polling_rate > 0 { 1000.0 / f64::from(mouse.polling_rate) } else { TIME_MIN_MS },
+            carry: Vec2::ZERO,
+        }
+    }
+
+    pub fn process(&mut self, counts: IVec2, elapsed_ms: f64) -> Motion {
+        let input = counts.as_dvec2();
+        let time = elapsed_ms.max(self.time_min).min(TIME_MAX_MS);
+        let carried = self.accelerator.apply(input, self.dpi_factor, time) + self.carry;
+        self.carry = carried.fract();
+        Motion { counts: carried.trunc().as_ivec2(), input_speed: input.length() * self.dpi_factor / time }
     }
 }

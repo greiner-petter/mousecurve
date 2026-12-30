@@ -2,7 +2,7 @@ mod file;
 mod rawaccel;
 mod yeetmouse;
 
-use crate::accel::{DeviceTiming, Profile, non_finite, validate_profile, validate_timing};
+use crate::accel::{Profile, non_finite, validate_profile};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;
@@ -36,14 +36,22 @@ pub struct MouseSettings {
     pub identity: MouseIdentity,
     #[default(true)]
     pub enabled: bool,
-    pub timing: DeviceTiming,
+    /// 0 if unknown.
+    pub dpi: u32,
+    /// 0 if unknown.
+    pub polling_rate: u32,
+}
+
+impl MouseIdentity {
+    /// The kernel program knows a mouse only by its vendor and product; the name is for people.
+    pub fn same_model(&self, other: &Self) -> bool {
+        (self.vendor, self.product) == (other.vendor, other.product)
+    }
 }
 
 impl MouseSettings {
     pub fn matches(&self, identity: &MouseIdentity) -> bool {
-        self.identity.vendor == identity.vendor
-            && self.identity.product == identity.product
-            && (self.identity.name.is_empty() || self.identity.name == identity.name)
+        self.identity.same_model(identity)
     }
 }
 
@@ -88,10 +96,6 @@ impl Config {
         }
         let config = toml::from_str::<file::File>(text)?.config()?;
         validate_profile(&config.curve).with_context(|| format!("profiles.{}", config.profile))?;
-        for mouse in &config.mice {
-            let MouseIdentity { vendor, product, .. } = mouse.identity;
-            validate_timing(&mouse.timing).with_context(|| format!("mouse {vendor:04x}:{product:04x}"))?;
-        }
         Ok(config)
     }
 

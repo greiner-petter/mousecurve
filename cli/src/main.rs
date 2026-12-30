@@ -42,7 +42,7 @@ enum Command {
     Off,
     #[command(about = "Turn acceleration on if it is off, and off if it is on")]
     Toggle,
-    #[command(about = "Print the mouse's speed in counts per millisecond while it moves")]
+    #[command(about = "Print the speed of accelerated mice in counts per millisecond while they move")]
     Speed,
     #[command(about = "Check a settings file, by default the one in use")]
     Check { file: Option<PathBuf> },

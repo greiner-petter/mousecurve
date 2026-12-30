@@ -1,12 +1,18 @@
+mod behavior;
+mod reference;
+mod smoothing;
+
 use glam::IVec2;
-use mousecurve_core::accel::{
-    AccelArgs, CapMode, DeviceTiming, Mode, Pipeline, Profile, SpeedArgs, Vec2, validate_profile,
-};
-use mousecurve_core::engine::Params;
+use mousecurve_core::accel::{AccelArgs, CapMode, Mode, Profile, SpeedArgs, Vec2, validate_profile};
+use mousecurve_core::config::MouseSettings;
+use mousecurve_core::engine::{MouseId, MouseParams, Params, Stats};
+use reference::Pipeline;
 
 unsafe extern "C" {
+    static mousecurve_sizes: [u64; 5];
     fn mousecurve_accelerate(
         params: *const Params,
+        mouse: *const MouseParams,
         state: *mut State,
         dx: i32,
         dy: i32,
@@ -15,6 +21,7 @@ unsafe extern "C" {
         y: *mut i64,
     ) -> u64;
     fn mousecurve_take(value_q16: i64, carry_q16: *mut i64, minimum: i32, maximum: i32) -> i32;
+    fn mousecurve_rested(carry_q16: i64, elapsed_ns: u64) -> i64;
 }
 
 const FIELD_LIMIT: i32 = 32767;
@@ -25,33 +32,47 @@ type State = [i64; 24];
 
 struct Kernel {
     params: Params,
+    mouse: MouseParams,
+    limit: i32,
     state: State,
     carry: [i64; 2],
 }
 
 impl Kernel {
+    fn new(profile: &Profile, mouse: &MouseSettings) -> Self {
+        Self {
+            params: Params::new(profile, true),
+            mouse: mouse.into(),
+            limit: FIELD_LIMIT,
+            state: [0; 24],
+            carry: [0; 2],
+        }
+    }
+
     fn process(&mut self, counts: IVec2, elapsed_ms: f64) -> (IVec2, f64) {
+        let elapsed_ns = (elapsed_ms * 1e6) as u64;
         let (mut x, mut y) = (0, 0);
-        // SAFETY: params and state outlive the call, state has accel_state's size and layout, and the call writes
+        // SAFETY: params, mouse and state outlive the call, state has accel_state's size and layout, and the call writes
         // one i64 through each of x and y.
         let speed = unsafe {
             mousecurve_accelerate(
                 &self.params,
+                &self.mouse,
                 &mut self.state,
                 counts.x,
                 counts.y,
-                (elapsed_ms * 1e6) as u64,
+                elapsed_ns,
                 &mut x,
                 &mut y,
             )
         };
+        // SAFETY: it only computes a number.
+        self.carry = self.carry.map(|carry| unsafe { mousecurve_rested(carry, elapsed_ns) });
+        let limit = self.limit;
         let [carry_x, carry_y] = &mut self.carry;
         // SAFETY: each carry is a valid i64 the call reads and writes.
         let output = unsafe {
-            IVec2::new(
-                mousecurve_take(x, carry_x, -FIELD_LIMIT, FIELD_LIMIT),
-                mousecurve_take(y, carry_y, -FIELD_LIMIT, FIELD_LIMIT),
-            )
+            IVec2::new(mousecurve_take(x, carry_x, -limit, limit), mousecurve_take(y, carry_y, -limit, limit))
         };
         (output, speed as f64 / 65_536.0)
     }
@@ -88,16 +109,16 @@ fn with(change: impl FnOnce(&mut Profile)) -> Profile {
     profile
 }
 
-fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
+fn profiles() -> Vec<(&'static str, Profile, MouseSettings)> {
     let steep = curve(Mode::Classic, |a| {
         a.acceleration = 0.3;
         a.cap = Vec2::new(15.0, 6.0);
     });
-    let timing = DeviceTiming::default();
+    let mouse = MouseSettings::default();
     vec![
-        ("flat", Profile::default(), timing.clone()),
-        ("classic", with(|p| p.accel_x = steep.clone()), timing.clone()),
-        ("classic without gain", with(|p| p.accel_x = curve(Mode::Classic, |a| a.gain = false)), timing.clone()),
+        ("flat", Profile::default(), mouse.clone()),
+        ("classic", with(|p| p.accel_x = steep.clone()), mouse.clone()),
+        ("classic without gain", with(|p| p.accel_x = curve(Mode::Classic, |a| a.gain = false)), mouse.clone()),
         (
             "motivity",
             with(|p| {
@@ -106,11 +127,11 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                     a.cap_mode = CapMode::Output;
                 })
             }),
-            timing.clone(),
+            mouse.clone(),
         ),
-        ("natural", with(|p| p.accel_x = curve(Mode::Natural, |a| a.limit = 2.0)), timing.clone()),
-        ("power", with(|p| p.accel_x = curve(Mode::Power, |a| a.exponent_power = 0.2)), timing.clone()),
-        ("synchronous", with(|p| p.accel_x = curve(Mode::Synchronous, |_| {})), timing.clone()),
+        ("natural", with(|p| p.accel_x = curve(Mode::Natural, |a| a.limit = 2.0)), mouse.clone()),
+        ("power", with(|p| p.accel_x = curve(Mode::Power, |a| a.exponent_power = 0.2)), mouse.clone()),
+        ("synchronous", with(|p| p.accel_x = curve(Mode::Synchronous, |_| {})), mouse.clone()),
         (
             "jump",
             with(|p| {
@@ -119,12 +140,12 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                     a.cap = Vec2::new(8.0, 2.0);
                 })
             }),
-            timing.clone(),
+            mouse.clone(),
         ),
         (
             "lookup",
             with(|p| p.accel_x = curve(Mode::Lookup, |a| a.lookup_points = vec![[1.0, 1.0], [10.0, 2.0], [40.0, 2.5]])),
-            timing.clone(),
+            mouse.clone(),
         ),
         (
             "rotation and snapping",
@@ -133,7 +154,7 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                 p.rotation_degrees = 7.0;
                 p.snap_degrees = 10.0;
             }),
-            timing.clone(),
+            mouse.clone(),
         ),
         (
             "per axis with ratios",
@@ -145,7 +166,7 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                 p.lr_ratio = 0.8;
                 p.ud_ratio = 1.2;
             }),
-            timing.clone(),
+            mouse.clone(),
         ),
         (
             "domain and range weights",
@@ -154,7 +175,7 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                 p.domain_weights = Vec2::new(2.0, 0.5);
                 p.range_weights = Vec2::new(1.0, 0.5);
             }),
-            timing.clone(),
+            mouse.clone(),
         ),
         (
             "sum of axes",
@@ -162,7 +183,7 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                 p.accel_x = steep.clone();
                 p.speed.lp_norm = 1.0;
             }),
-            timing.clone(),
+            mouse.clone(),
         ),
         (
             "faster axis",
@@ -170,7 +191,7 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                 p.accel_x = steep.clone();
                 p.speed.lp_norm = 16.0;
             }),
-            timing.clone(),
+            mouse.clone(),
         ),
         (
             "Lp norm 3",
@@ -178,7 +199,7 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                 p.accel_x = steep.clone();
                 p.speed.lp_norm = 3.0;
             }),
-            timing.clone(),
+            mouse.clone(),
         ),
         (
             "Lp norm 1.5",
@@ -186,7 +207,7 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                 p.accel_x = steep.clone();
                 p.speed.lp_norm = 1.5;
             }),
-            timing.clone(),
+            mouse.clone(),
         ),
         (
             "smoothing",
@@ -199,7 +220,7 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                     ..SpeedArgs::default()
                 };
             }),
-            timing.clone(),
+            mouse.clone(),
         ),
         (
             "smoothing per axis",
@@ -214,7 +235,7 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                     ..SpeedArgs::default()
                 };
             }),
-            timing.clone(),
+            mouse.clone(),
         ),
         (
             "speed limits",
@@ -223,7 +244,7 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                 p.speed_min = 2.0;
                 p.speed_max = 20.0;
             }),
-            timing.clone(),
+            mouse.clone(),
         ),
         (
             "dpi and polling rate",
@@ -231,17 +252,25 @@ fn profiles() -> Vec<(&'static str, Profile, DeviceTiming)> {
                 p.accel_x = steep.clone();
                 p.sensitivity = 1.5;
             }),
-            DeviceTiming { dpi: 1600, polling_rate: 1000, ..DeviceTiming::default() },
+            MouseSettings { dpi: 1600, polling_rate: 1000, ..MouseSettings::default() },
         ),
     ]
 }
 
 #[test]
+fn both_sides_agree_on_sizes() {
+    let sizes =
+        [size_of::<Params>(), size_of::<MouseId>(), size_of::<MouseParams>(), size_of::<Stats>(), size_of::<State>()];
+    // SAFETY: host.c defines five 64-bit numbers and never changes them.
+    assert_eq!(sizes.map(|size| size as u64), unsafe { mousecurve_sizes });
+}
+
+#[test]
 fn kernel_math_matches_the_pipeline() {
-    for (name, profile, timing) in profiles() {
+    for (name, profile, mouse) in profiles() {
         validate_profile(&profile).unwrap_or_else(|error| panic!("{name}: {error}"));
-        let mut pipeline = Pipeline::new(&profile, &timing);
-        let mut kernel = Kernel { params: Params::new(&profile, &timing, true), state: [0; 24], carry: [0; 2] };
+        let mut pipeline = Pipeline::new(&profile, &mouse);
+        let mut kernel = Kernel::new(&profile, &mouse);
         let mut random = Random(0x9e37_79b9_7f4a_7c15);
         let (mut expected, mut actual, mut magnitude) = (IVec2::ZERO, IVec2::ZERO, 0i64);
         for _ in 0..REPORTS {

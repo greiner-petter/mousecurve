@@ -1,5 +1,5 @@
 use super::{Imported, MouseIdentity, MouseSettings};
-use crate::accel::{AccelArgs, CapMode, DeviceTiming, Mode, Profile, SpeedArgs, Vec2, validate_profile};
+use crate::accel::{AccelArgs, CapMode, Mode, Profile, SpeedArgs, Vec2, validate_profile};
 use anyhow::{Context, bail};
 use serde_json::Value;
 
@@ -121,19 +121,13 @@ fn mouse(raw: &Value) -> Option<MouseSettings> {
     let (vendor, product) = vendor_and_product(raw.get("id")?.as_str()?)?;
     let none = Value::Null;
     let config = raw.get("config").unwrap_or(&none);
-    let d = DeviceTiming::default();
-    let whole = |key, default: u32| {
-        config.get(key).and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or(default)
-    };
-    let timing = DeviceTiming {
-        dpi: whole("DPI (normalizes input speed unit: counts/ms -> in/s)", d.dpi),
-        polling_rate: whole("Polling rate Hz (keep at 0 for automatic adjustment)", d.polling_rate),
-        lock_to_polling_rate: flag(config, "Use constant time interval based on polling rate", d.lock_to_polling_rate),
-        time_min_ms: number(config, "minimumTime", d.time_min_ms),
-        time_max_ms: number(config, "maximumTime", d.time_max_ms),
-    };
-    let identity = MouseIdentity { vendor, product, ..MouseIdentity::default() };
-    Some(MouseSettings { identity, enabled: !flag(config, "disable", false), timing })
+    let whole = |key| config.get(key).and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or_default();
+    Some(MouseSettings {
+        identity: MouseIdentity { vendor, product, ..MouseIdentity::default() },
+        enabled: !flag(config, "disable", false),
+        dpi: whole("DPI (normalizes input speed unit: counts/ms -> in/s)"),
+        polling_rate: whole("Polling rate Hz (keep at 0 for automatic adjustment)"),
+    })
 }
 
 pub fn import(json: &str) -> anyhow::Result<Imported> {

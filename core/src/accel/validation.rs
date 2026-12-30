@@ -1,4 +1,4 @@
-use crate::accel::{AccelArgs, CapMode, DeviceTiming, Mode, Profile};
+use crate::accel::{AccelArgs, CapMode, Mode, Profile};
 use anyhow::bail;
 use serde::Serialize;
 
@@ -98,14 +98,5 @@ pub fn validate_profile(p: &Profile) -> anyhow::Result<()> {
         .into_iter()
         .map(String::from),
     );
-    if problems.is_empty() { Ok(()) } else { bail!(problems.join("; ")) }
-}
-
-pub fn validate_timing(timing: &DeviceTiming) -> anyhow::Result<()> {
-    check_finite(timing)?;
-    let problems = failed([
-        (timing.time_min_ms <= 0.0, "min_time_ms must be positive"),
-        (timing.time_max_ms < timing.time_min_ms, "max_time_ms is below min_time_ms"),
-    ]);
     if problems.is_empty() { Ok(()) } else { bail!(problems.join("; ")) }
 }

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT OR GPL-2.0
-/* Mirrored by mousecurve_core::engine::Params and Stats; keep both in step. */
+/* Mirrored by mousecurve_core::engine; engine/tests/accel checks that the sizes agree. */
 #pragma once
 #include <linux/types.h>
 
@@ -20,6 +20,13 @@
 #define FILTER_OUTPUT 2
 #define FILTERS 3
 
+/* A pause longer than this counts as this long. */
+#define TIME_MAX_NS 100000000ULL
+/* Half the interval of an 8000 Hz mouse, for mice whose polling rate is unknown. */
+#define TIME_MIN_NS 62500ULL
+
+#define MAX_MICE 256
+
 /* -log2 of the window, cutoff, window trend and cutoff trend coefficients, in Q24. */
 struct filter {
 	__s64 log_q24[4];
@@ -27,6 +34,7 @@ struct filter {
 	__u32 reserved;
 };
 
+/* The curve every mouse shares. All zeros is off, which is how the kernel creates it. */
 struct params {
 	__s64 cos_q30;
 	__s64 sin_q30;
@@ -37,9 +45,6 @@ struct params {
 	__s64 domain_y_q16;
 	__s64 range_x_q16;
 	__s64 range_y_q16;
-	__u64 dpi_q16;
-	__u64 time_min_ns;
-	__u64 time_max_ns;
 	__s64 out_x_pos_q16;
 	__s64 out_x_neg_q16;
 	__s64 out_y_pos_q16;
@@ -49,6 +54,19 @@ struct params {
 	__u32 whole;
 	__u32 table[2][TABLE_ENTRIES];
 	__u32 norm[NORM_STEPS + 1];
+	__u32 reserved;
+};
+
+struct mouse_id {
+	__u16 vendor;
+	__u16 product;
+};
+
+/* What differs between mice; a mouse without an entry uses the defaults. */
+struct mouse {
+	__u64 dpi_q16;
+	__u64 time_min_ns;
+	__u32 enabled;
 	__u32 reserved;
 };
 

@@ -178,7 +178,7 @@ _mousecurvectl_commands() {
 'on:Turn acceleration on' \
 'off:Turn acceleration off; mice keep moving, without the curve' \
 'toggle:Turn acceleration on if it is off, and off if it is on' \
-'speed:Print the mouse'\''s speed in counts per millisecond while it moves' \
+'speed:Print the speed of accelerated mice in counts per millisecond while they move' \
 'check:Check a settings file, by default the one in use' \
 'import-rawaccel:Take the curve from a Raw Accel settings.json' \
 'import-yeetmouse:Take the curve from a YeetMouse yeetmouse.conf' \
@@ -211,7 +211,7 @@ _mousecurvectl__subcmd__help_commands() {
 'on:Turn acceleration on' \
 'off:Turn acceleration off; mice keep moving, without the curve' \
 'toggle:Turn acceleration on if it is off, and off if it is on' \
-'speed:Print the mouse'\''s speed in counts per millisecond while it moves' \
+'speed:Print the speed of accelerated mice in counts per millisecond while they move' \
 'check:Check a settings file, by default the one in use' \
 'import-rawaccel:Take the curve from a Raw Accel settings.json' \
 'import-yeetmouse:Take the curve from a YeetMouse yeetmouse.conf' \

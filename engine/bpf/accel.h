@@ -253,12 +253,12 @@ static __always_inline __s64 accel_weighted(__s64 sensitivity_q16, __s64 weight_
 	return accel_clamp(ONE_Q16 + (((sensitivity_q16 - ONE_Q16) * weight_q16) >> 16), -MAX_SCALE_Q16, MAX_SCALE_Q16);
 }
 
-static __always_inline __u64 accel_time(const struct params *p, __u64 elapsed_ns)
+static __always_inline __u64 accel_time(const struct mouse *m, __u64 elapsed_ns)
 {
-	if (elapsed_ns < p->time_min_ns)
-		elapsed_ns = p->time_min_ns;
-	if (elapsed_ns > p->time_max_ns)
-		elapsed_ns = p->time_max_ns;
+	if (elapsed_ns < m->time_min_ns)
+		elapsed_ns = m->time_min_ns;
+	if (elapsed_ns > TIME_MAX_NS)
+		elapsed_ns = TIME_MAX_NS;
 	return elapsed_ns ? elapsed_ns : 1;
 }
 
@@ -275,8 +275,8 @@ static __always_inline __s64 accel_axis(__u32 axis, __s64 value, __u64 speed, __
 }
 
 /* Returns the input speed in Q16 counts per ms; the output vector is Q16 counts. */
-static __always_inline __u64 accelerate(const struct params *p, __s32 dx, __s32 dy, __u64 elapsed_ns, __s64 *out_x,
-					__s64 *out_y)
+static __always_inline __u64 accelerate(const struct params *p, const struct mouse *m, __s32 dx, __s32 dy,
+					__u64 elapsed_ns, __s64 *out_x, __s64 *out_y)
 {
 	__s64 x0 = (__s64)dx << 16;
 	__s64 y0 = (__s64)dy << 16;
@@ -301,9 +301,9 @@ static __always_inline __u64 accelerate(const struct params *p, __s32 dx, __s32 
 		fraction = ONE_Q16 - accel_angle_fraction(ax, ay);
 	}
 
-	__u64 elapsed = accel_time(p, elapsed_ns);
+	__u64 elapsed = accel_time(m, elapsed_ns);
 	__s64 time_q16 = (__s64)((elapsed << 16) / NS_PER_MS);
-	__u64 rate_q16 = p->dpi_q16 * NS_PER_MS / elapsed;
+	__u64 rate_q16 = m->dpi_q16 * NS_PER_MS / elapsed;
 	__u64 input_speed = (length * rate_q16) >> 16;
 	__u64 limited = input_speed;
 
@@ -346,17 +346,26 @@ static __always_inline __u64 accelerate(const struct params *p, __s32 dx, __s32 
 
 	x = accel_clamp(x, -VECTOR_LIMIT_Q16, VECTOR_LIMIT_Q16);
 	y = accel_clamp(y, -VECTOR_LIMIT_Q16, VECTOR_LIMIT_Q16);
-	*out_x = (x * (x < 0 ? p->out_x_neg_q16 : p->out_x_pos_q16)) >> 16;
-	*out_y = (y * (y < 0 ? p->out_y_neg_q16 : p->out_y_pos_q16)) >> 16;
+	__s64 scale_x = ((x < 0 ? p->out_x_neg_q16 : p->out_x_pos_q16) * (__s64)m->dpi_q16) >> 16;
+	__s64 scale_y = ((y < 0 ? p->out_y_neg_q16 : p->out_y_pos_q16) * (__s64)m->dpi_q16) >> 16;
+
+	*out_x = (x * scale_x) >> 16;
+	*out_y = (y * scale_y) >> 16;
 	return input_speed;
 }
 
-/* Whole counts out, the remainder carried into the next report. */
+/* Whole counts out. The next report gets the remainder, and up to one full report of what the field could not hold. */
 static __always_inline __s32 accel_take(__s64 value_q16, __s64 *carry_q16, __s32 minimum, __s32 maximum)
 {
 	__s64 total = value_q16 + *carry_q16;
-	__s64 whole = total >> 16;
+	__s64 whole = accel_clamp(total >> 16, minimum, maximum);
 
-	*carry_q16 = total - (whole << 16);
-	return (__s32)accel_clamp(whole, minimum, maximum);
+	*carry_q16 = accel_clamp(total - whole * ONE_Q16, minimum * ONE_Q16, maximum * ONE_Q16);
+	return (__s32)whole;
+}
+
+/* After a pause only the fraction still counts; older motion would show up as a jump. */
+static __always_inline __s64 accel_rested(__s64 carry_q16, __u64 elapsed_ns)
+{
+	return elapsed_ns >= TIME_MAX_NS ? carry_q16 & (ONE_Q16 - 1) : carry_q16;
 }

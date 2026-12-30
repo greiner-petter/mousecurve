@@ -118,15 +118,15 @@ A misspelled or unknown setting is an error that names the line, rather than bei
 
 ## How it works
 
-1. When a mouse appears, udev runs `mousecurve-engine` as root. It reads the mouse's report layout, loads a HID-BPF program for that mouse and pins its maps under `/sys/fs/bpf/mousecurve`, readable and writable only by the user at the computer.
-2. The engine then starts that user's `mousecurve.service`, which runs `mousecurvectl apply`. It turns your settings into a sensitivity table, checked and computed outside the kernel, and writes it into the mouse's map.
+1. When a mouse appears, udev runs `mousecurve-engine` as root. It reads the mouse's report layout and loads a HID-BPF program for that mouse. All mice share one sensitivity table, kept in kernel memory under `/sys/fs/bpf/mousecurve` and readable and writable only by the user at the computer, so a new mouse has the curve as soon as it connects.
+2. When you log in, `mousecurve.service` runs `mousecurvectl apply`. It turns your settings into that table, checked and computed outside the kernel. Each mouse's own settings (on or off, DPI and polling rate) go into a second, small table, by the mouse's USB ID.
 3. For every report, the kernel program measures the speed, looks up the sensitivity and rewrites the movement. It is integer math only and costs well under a microsecond per report.
-4. Saving settings re-applies them through `mousecurve.path`. When another user takes over the computer, `mousecurve-seat.path` hands the mice to them and applies their curve.
+4. Saving settings re-applies them through `mousecurve.path`. When another user takes over the computer, `mousecurve-seat.path` hands the tables to them and applies their curve.
 
 ## Troubleshooting
 
 - `mousecurvectl status` says what is wrong: no HID-BPF in the kernel, no mouse attached, or a problem with the settings file.
-- If no mouse is attached, reconnect it, or attach every mouse by hand and read the output:
+- If no mouse is attached, reconnect it, or attach every mouse from scratch and read the output:
 
   ```sh
   sudo /usr/lib/udev/mousecurve-engine attach-all

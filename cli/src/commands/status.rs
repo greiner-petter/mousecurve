@@ -44,7 +44,7 @@ impl Status {
             Ok(config) => (config, String::new()),
             Err(error) => (Config::default(), format!("{error:#}")),
         };
-        let access = mice.first().map(|mouse| engine::reachable(&mouse.device));
+        let access = mice.first().map(|_| engine::reachable());
         let (state, problem) = match access {
             _ if !problem.is_empty() => (State::Problem, problem),
             Some(Err(error)) => (State::NoAccess, format!("{error:#}")),

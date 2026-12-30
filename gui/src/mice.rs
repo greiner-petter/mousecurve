@@ -22,11 +22,12 @@ struct Entry {
 }
 
 fn entries(settings: &Config, connected: &[Mouse]) -> Vec<Entry> {
-    let mut entries: Vec<Entry> =
-        connected.iter().map(|mouse| Entry { identity: mouse.identity.clone(), connected: true }).collect();
-    for mouse in &settings.mice {
-        if !entries.iter().any(|entry| mouse.matches(&entry.identity)) {
-            entries.push(Entry { identity: mouse.identity.clone(), connected: false });
+    let connected = connected.iter().map(|mouse| (&mouse.identity, true));
+    let configured = settings.mice.iter().map(|mouse| (&mouse.identity, false));
+    let mut entries: Vec<Entry> = Vec::new();
+    for (identity, connected) in connected.chain(configured) {
+        if !entries.iter().any(|entry| entry.identity.same_model(identity)) {
+            entries.push(Entry { identity: identity.clone(), connected });
         }
     }
     entries
@@ -47,11 +48,11 @@ fn mouse_row(entry: Entry, settings: &Rc<RefCell<Config>>, save: &Save) -> adw::
         .show_enable_switch(true)
         .enable_expansion(current.as_ref().is_none_or(|mouse| mouse.enabled))
         .build();
-    let timing = current.map(|mouse| mouse.timing).unwrap_or_default();
+    let current = current.unwrap_or_default();
     let dpi = spin_row(&DPI, 0.0);
-    dpi.set_value(f64::from(timing.dpi));
+    dpi.set_value(f64::from(current.dpi));
     let rate = spin_row(&POLLING_RATE, 0.0);
-    rate.set_value(f64::from(timing.polling_rate));
+    rate.set_value(f64::from(current.polling_rate));
     row.add_row(&dpi);
     row.add_row(&rate);
 
@@ -70,8 +71,8 @@ fn mouse_row(entry: Entry, settings: &Rc<RefCell<Config>>, save: &Save) -> adw::
         on_enable(&|mouse| mouse.enabled = enabled);
     });
     let on_dpi = Rc::clone(&edit);
-    dpi.connect_value_notify(move |row| on_dpi(&|mouse| mouse.timing.dpi = row.value() as u32));
-    rate.connect_value_notify(move |row| edit(&|mouse| mouse.timing.polling_rate = row.value() as u32));
+    dpi.connect_value_notify(move |row| on_dpi(&|mouse| mouse.dpi = row.value() as u32));
+    rate.connect_value_notify(move |row| edit(&|mouse| mouse.polling_rate = row.value() as u32));
     row
 }
 

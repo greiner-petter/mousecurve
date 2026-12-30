@@ -27,7 +27,7 @@ fn a_missing_file_means_the_defaults() {
 fn the_file_round_trips() {
     let (_directory, path) = scratch();
     let mut config = with_curve(AccelArgs { mode: Mode::Natural, limit: 2.0, ..AccelArgs::default() });
-    config.mouse_mut(&identity(0x046d, 0xc08b, "G Pro")).timing.dpi = 1600;
+    config.mouse_mut(&identity(0x046d, 0xc08b, "G Pro")).dpi = 1600;
     config.save(&path).unwrap();
     assert_eq!(Config::load(&path).unwrap(), config);
 }
@@ -106,7 +106,7 @@ fn newer_files_and_several_profiles_are_refused() {
 }
 
 #[test]
-fn mouse_settings_match_by_id_and_name() {
+fn mouse_settings_match_by_id() {
     let config = Config {
         mice: vec![MouseSettings {
             identity: identity(1, 2, "Receiver Mouse"),
@@ -116,15 +116,14 @@ fn mouse_settings_match_by_id_and_name() {
         ..Config::default()
     };
     assert!(!config.mouse(&identity(1, 2, "Receiver Mouse")).unwrap().enabled);
-    assert!(config.mouse(&identity(1, 2, "Receiver Keyboard")).is_none());
-    let any = MouseSettings { identity: identity(1, 2, ""), ..MouseSettings::default() };
-    assert!(any.matches(&identity(1, 2, "Whatever")));
+    assert!(!config.mouse(&identity(1, 2, "Another Name")).unwrap().enabled);
+    assert!(config.mouse(&identity(1, 3, "Receiver Mouse")).is_none());
 }
 
 #[test]
 fn mice_are_written_by_id_and_only_when_changed() {
     let mut config = Config::default();
-    config.mouse_mut(&identity(0x046d, 0xc08b, "G Pro")).timing.dpi = 1600;
+    config.mouse_mut(&identity(0x046d, 0xc08b, "G Pro")).dpi = 1600;
     config.mouse_mut(&identity(0x1532, 0x008a, "Viper"));
     let text = config.text().unwrap();
     assert!(text.ends_with("[[mouse]]\nid = \"046d:c08b\"\nname = \"G Pro\"\ndpi = 1600\n"), "{text}");

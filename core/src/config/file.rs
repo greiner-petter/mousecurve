@@ -1,5 +1,5 @@
 use super::{Config, MouseIdentity, MouseSettings};
-use crate::accel::{AccelArgs, CapMode, DeviceTiming, Mode, Profile};
+use crate::accel::{AccelArgs, CapMode, Mode, Profile};
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -249,12 +249,6 @@ struct MouseFile {
     dpi: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     polling_rate: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    lock_to_polling_rate: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    min_time_ms: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    max_time_ms: Option<f64>,
 }
 
 fn parse_id(id: &str) -> Option<(u16, u16)> {
@@ -265,17 +259,13 @@ fn parse_id(id: &str) -> Option<(u16, u16)> {
 
 impl MouseFile {
     fn read(mouse: &MouseSettings) -> Option<Self> {
-        let (timing, default) = (&mouse.timing, DeviceTiming::default());
         let MouseIdentity { name, vendor, product } = &mouse.identity;
         let file = Self {
             id: format!("{vendor:04x}:{product:04x}"),
             name: name.clone(),
             enabled: changed(&mouse.enabled, &true),
-            dpi: changed(&timing.dpi, &default.dpi),
-            polling_rate: changed(&timing.polling_rate, &default.polling_rate),
-            lock_to_polling_rate: changed(&timing.lock_to_polling_rate, &default.lock_to_polling_rate),
-            min_time_ms: changed(&timing.time_min_ms, &default.time_min_ms),
-            max_time_ms: changed(&timing.time_max_ms, &default.time_max_ms),
+            dpi: changed(&mouse.dpi, &0),
+            polling_rate: changed(&mouse.polling_rate, &0),
         };
         let unchanged = Self { id: file.id.clone(), name: file.name.clone(), ..Self::default() };
         (file != unchanged).then_some(file)
@@ -284,17 +274,11 @@ impl MouseFile {
     fn mouse(&self) -> anyhow::Result<MouseSettings> {
         let (vendor, product) = parse_id(&self.id)
             .with_context(|| format!("id \"{}\" is not a vendor and product like \"046d:c094\"", self.id))?;
-        let default = DeviceTiming::default();
         Ok(MouseSettings {
             identity: MouseIdentity { name: self.name.clone(), vendor, product },
             enabled: self.enabled.unwrap_or(true),
-            timing: DeviceTiming {
-                dpi: self.dpi.unwrap_or(default.dpi),
-                polling_rate: self.polling_rate.unwrap_or(default.polling_rate),
-                lock_to_polling_rate: self.lock_to_polling_rate.unwrap_or(default.lock_to_polling_rate),
-                time_min_ms: self.min_time_ms.unwrap_or(default.time_min_ms),
-                time_max_ms: self.max_time_ms.unwrap_or(default.time_max_ms),
-            },
+            dpi: self.dpi.unwrap_or_default(),
+            polling_rate: self.polling_rate.unwrap_or_default(),
         })
     }
 }

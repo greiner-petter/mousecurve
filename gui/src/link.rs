@@ -1,7 +1,6 @@
 use gtk::glib;
 use mousecurve_core::engine::{self, Mouse};
-use std::cell::{OnceCell, RefCell};
-use std::collections::HashMap;
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -28,7 +27,7 @@ impl Engine {
 
 fn read(supported: &OnceCell<bool>) -> Engine {
     let mice = engine::attached();
-    match mice.first().map(|mouse| engine::reachable(&mouse.device)) {
+    match mice.first().map(|_| engine::reachable()) {
         Some(Ok(())) => Engine::Attached(mice),
         Some(Err(error)) => Engine::Unreachable(format!("{error:#}")),
         None if *supported.get_or_init(engine::supported) => Engine::Detached,
@@ -51,18 +50,13 @@ pub fn follow(on_engine: impl Fn(&Engine) + 'static, on_speed: impl Fn(f64) + 's
     poll_status();
     glib::timeout_add_local(STATUS_INTERVAL, poll_status);
 
-    let reports = RefCell::new(HashMap::new());
+    let last = Cell::new(None);
     glib::timeout_add_local(SPEED_INTERVAL, move || {
-        let mut latest = None;
-        for mouse in state.borrow().mice() {
-            let Ok(stats) = engine::stats(&mouse.device) else { continue };
-            let last = reports.borrow_mut().insert(mouse.device.clone(), stats.reports);
-            if last.is_some_and(|last| last != stats.reports) {
-                latest = Some(stats.speed());
-            }
-        }
-        if let Some(speed) = latest {
-            on_speed(speed);
+        if !state.borrow().mice().is_empty()
+            && let Ok(stats) = engine::stats()
+            && last.replace(Some(stats.reports)).is_some_and(|last| last != stats.reports)
+        {
+            on_speed(stats.speed());
         }
         glib::ControlFlow::Continue
     });

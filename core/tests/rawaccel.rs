@@ -102,8 +102,8 @@ fn imports_raw_accel_settings() {
     let mouse = &imported.mice[0];
     assert_eq!((mouse.identity.vendor, mouse.identity.product), (0x046d, 0xc539));
     assert!(mouse.enabled);
-    assert_eq!(mouse.timing.dpi, 800);
-    assert_eq!(mouse.timing.polling_rate, 1000);
+    assert_eq!(mouse.dpi, 800);
+    assert_eq!(mouse.polling_rate, 1000);
 }
 
 #[test]
