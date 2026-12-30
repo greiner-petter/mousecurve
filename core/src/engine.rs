@@ -135,8 +135,31 @@ pub fn switch_off() -> anyhow::Result<()> {
     write(&Params::zeroed(), &[])
 }
 
-pub fn reachable() -> anyhow::Result<()> {
-    open_params().map(drop)
+/// What the kernel program does right now, whatever the settings file says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Applied {
+    pub active: bool,
+    pub disabled: Vec<MouseId>,
+}
+
+impl From<&Config> for Applied {
+    fn from(config: &Config) -> Self {
+        let disabled = config.mice.iter().filter(|mouse| !mouse.enabled).map(|mouse| MouseId::from(&mouse.identity));
+        Self { active: config.active, disabled: disabled.collect() }
+    }
+}
+
+pub fn applied() -> anyhow::Result<Applied> {
+    let params = open_params()?.lookup(&KEY, MapFlags::ANY)?.context("the params map is empty")?;
+    let map = open(MICE_PIN, size_of::<MouseParams>(), 0)?;
+    let mut disabled = Vec::new();
+    for id in map.keys() {
+        let mouse = map.lookup(&id, MapFlags::ANY).context("reading the mice")?;
+        if mouse.is_some_and(|mouse| bytemuck::pod_read_unaligned::<MouseParams>(&mouse).enabled == 0) {
+            disabled.push(bytemuck::pod_read_unaligned(&id));
+        }
+    }
+    Ok(Applied { active: bytemuck::pod_read_unaligned::<Params>(&params).active != 0, disabled })
 }
 
 pub fn stats() -> anyhow::Result<Stats> {

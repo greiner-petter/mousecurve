@@ -1,5 +1,5 @@
 use crate::config::{self, Config};
-use crate::engine::{self, Mouse, NotAtSeat};
+use crate::engine::{self, Applied, Mouse, MouseId, NotAtSeat};
 use serde::Serialize;
 use std::fmt;
 
@@ -9,6 +9,7 @@ pub enum State {
     On,
     Off,
     Problem,
+    Failed,
     NoAccess,
     NoMice,
     Unsupported,
@@ -45,7 +46,8 @@ pub struct MouseStatus {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Status {
     pub state: State,
-    pub active: bool,
+    /// None if the engine does not answer.
+    pub active: Option<bool>,
     /// None if the settings file does not load.
     pub profile: Option<String>,
     pub mice: Vec<MouseStatus>,
@@ -57,13 +59,13 @@ impl Status {
         let mice = engine::mice();
         let supported = mice.iter().any(Mouse::works) || engine::supported();
         let config = config::path().and_then(|path| Config::load(&path));
-        Self::new(config, mice, engine::reachable(), supported)
+        Self::new(config, mice, engine::applied(), supported)
     }
 
     pub fn new(
         config: anyhow::Result<Config>,
         mice: Vec<Mouse>,
-        reachable: anyhow::Result<()>,
+        applied: anyhow::Result<Applied>,
         supported: bool,
     ) -> Self {
         let (config, config_problem) = match config {
@@ -71,6 +73,8 @@ impl Status {
             Err(error) => (Config::default(), Some(format!("{error:#}"))),
         };
         let profile = config_problem.is_none().then(|| config.profiles.name().to_owned());
+        let active = applied.as_ref().ok().map(|applied| applied.active);
+        let expected = Applied::from(&config);
         let (state, problem) = if config_problem.is_some() {
             (State::Problem, config_problem)
         } else if !supported {
@@ -79,18 +83,19 @@ impl Status {
         } else if mice.is_empty() {
             (State::NoMice, Some("No mouse has mousecurve attached yet; reconnect your mouse".to_owned()))
         } else if !mice.iter().any(Mouse::works) {
-            (State::Problem, Some("mousecurve could not be attached to any connected mouse".to_owned()))
-        } else if let Err(error) = reachable {
+            (State::Failed, Some("mousecurve could not be attached to any connected mouse".to_owned()))
+        } else if let Err(error) = &applied {
             let state = if error.is::<NotAtSeat>() { State::NoAccess } else { State::Problem };
             (state, Some(format!("Can not reach your mice: {error:#}")))
         } else {
-            (if config.active { State::On } else { State::Off }, None)
+            (if active == Some(true) { State::On } else { State::Off }, None)
         };
+        let applied = applied.unwrap_or(expected);
         let mice = mice
             .into_iter()
             .map(|mouse| {
-                let enabled = config.mouse(&mouse.identity).is_none_or(|settings| settings.enabled);
-                let state = match (mouse.works(), enabled, config.active) {
+                let enabled = !applied.disabled.contains(&MouseId::from(&mouse.identity));
+                let state = match (mouse.works(), enabled, applied.active) {
                     (false, ..) => MouseState::Failed,
                     (true, false, _) => MouseState::SwitchedOff,
                     (true, true, false) => MouseState::PassedThrough,
@@ -99,7 +104,7 @@ impl Status {
                 MouseStatus { mouse, state }
             })
             .collect();
-        Self { state, active: config.active, profile, mice, problem }
+        Self { state, active, profile, mice, problem }
     }
 
     pub fn reachable(&self) -> bool {
