@@ -27,7 +27,9 @@ impl Average {
         let previous = self.total;
         let trend = self.trend * TREND_DAMPENING;
         let expected = previous + trend * time;
-        self.total = (value + (expected - value) * self.kept_per_ms.powf(time)).max(0.0);
+        let lowest = if previous < 0.0 || value < 0.0 { f64::NEG_INFINITY } else { 0.0 };
+        let highest = if previous > 0.0 || value > 0.0 { f64::INFINITY } else { 0.0 };
+        self.total = (value + (expected - value) * self.kept_per_ms.powf(time)).clamp(lowest, highest);
         let new_trend = (self.total - previous) / time;
         self.trend = new_trend + (trend - new_trend) * self.trend_kept_per_ms.powf(time);
         self.total
@@ -51,7 +53,10 @@ impl Filter {
 
     fn smooth(&mut self, value: f64, time: f64) -> f64 {
         match &mut self.0 {
-            Some([window, cutoff]) => window.update(value, time).min(cutoff.update(value, time)),
+            Some([window, cutoff]) => {
+                let (window, cutoff) = (window.update(value, time), cutoff.update(value, time));
+                window.clamp(cutoff.min(0.0), cutoff.max(0.0))
+            }
             None => value,
         }
     }
@@ -66,7 +71,7 @@ struct Axis {
 impl Axis {
     fn sensitivity(&mut self, speed: f64, weight: f64, time: f64) -> f64 {
         let speed = self.speed.smooth(speed, time).clamp(SLOWEST_IN_TABLE, FASTEST_IN_TABLE);
-        let change = self.curve.sensitivity(speed).clamp(0.0, HIGHEST_IN_TABLE) - 1.0;
+        let change = self.curve.sensitivity(speed).clamp(-HIGHEST_IN_TABLE, HIGHEST_IN_TABLE) - 1.0;
         self.sensitivity.smooth(1.0 + change * weight, time)
     }
 }
@@ -143,18 +148,20 @@ impl Reference {
         }
 
         let speed = (motion * counts_to_speed * p.domain_weights).abs();
+        let mut sensitivity = 1.0;
         if p.speed.whole {
             let axis = &mut self.axes[0];
             let weight = p.range_weights.x + FRAC_2_PI * angle * (p.range_weights.y - p.range_weights.x);
-            motion *= axis.sensitivity(norm(speed, p.speed.lp_norm), weight, time);
+            sensitivity = axis.sensitivity(norm(speed, p.speed.lp_norm), weight, time);
         } else {
             for (i, axis) in self.axes.iter_mut().enumerate() {
                 motion[i] *= axis.sensitivity(speed[i], p.range_weights[i], time);
             }
         }
         let length = motion.length();
+        let smoothed = self.motion.smooth(length * sensitivity, time);
         if length > 0.0 {
-            motion *= self.motion.smooth(length, time) / length;
+            motion *= smoothed / length;
         }
 
         let ratios = Vec2::new(

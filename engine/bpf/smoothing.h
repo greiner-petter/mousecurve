@@ -29,8 +29,11 @@ VERIFIED_SEPARATELY __s64 update_average(struct average *average __arg_nonnull,
 	/* Raw Accel multiplies the trend by 0.75 on every report. */
 	__s64 trend = average->trend_q16 - (average->trend_q16 >> 2);
 	__s64 expected = clamp(previous + ((trend * time_q16) >> 16), -AVERAGE_LIMIT_Q16, AVERAGE_LIMIT_Q16);
-	__s64 total = clamp(move_towards(expected, value_q16, speed->total_halvings_per_ms_q24, time_q16), 0,
-			    AVERAGE_LIMIT_Q16);
+	/* The trend must not carry the average past zero. */
+	__s64 lowest = previous < 0 || value_q16 < 0 ? -AVERAGE_LIMIT_Q16 : 0;
+	__s64 highest = previous > 0 || value_q16 > 0 ? AVERAGE_LIMIT_Q16 : 0;
+	__s64 total = clamp(move_towards(expected, value_q16, speed->total_halvings_per_ms_q24, time_q16), lowest,
+			    highest);
 	__s64 new_trend = clamp(((total - previous) << 16) / time_q16, -TREND_LIMIT_Q16, TREND_LIMIT_Q16);
 
 	average->total_q16 = total;
@@ -48,5 +51,5 @@ VERIFIED_SEPARATELY __s64 smooth(const struct filter *filter __arg_nonnull, stru
 	__s64 window = update_average(&smoother->window, &filter->window, value_q16, time_q16);
 	__s64 cutoff = update_average(&smoother->cutoff, &filter->cutoff, value_q16, time_q16);
 
-	return window < cutoff ? window : cutoff;
+	return clamp(window, cutoff < 0 ? cutoff : 0, cutoff > 0 ? cutoff : 0);
 }

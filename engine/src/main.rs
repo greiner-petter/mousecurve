@@ -1,9 +1,8 @@
 use anyhow::{Context, bail};
 use clap::Parser;
-use mousecurve_core::engine::HID_DEVICES;
 use mousecurve_engine::{attach, maps};
 use nix::unistd::Uid;
-use std::fs::{self, File};
+use std::fs::File;
 
 #[derive(Parser)]
 #[command(name = "mousecurve-engine", version, about = "Attaches mousecurve's curve to mice; udev runs it")]
@@ -20,22 +19,6 @@ enum Command {
     HandOver,
 }
 
-// After an upgrade, the pinned maps and programs are still the old version's.
-fn attach_all() -> anyhow::Result<()> {
-    maps::remove()?;
-    let mut failed = false;
-    for entry in fs::read_dir(HID_DEVICES)?.flatten() {
-        if let Err(error) = attach::attach(&entry.file_name().to_string_lossy()) {
-            eprintln!("{error:#}");
-            failed = true;
-        }
-    }
-    if failed {
-        bail!("some mice failed");
-    }
-    Ok(())
-}
-
 fn main() -> anyhow::Result<()> {
     let command = Command::parse();
     if !Uid::effective().is_root() {
@@ -47,7 +30,7 @@ fn main() -> anyhow::Result<()> {
     match command {
         Command::Attach { device } => attach::attach(&device),
         Command::Detach { device } => attach::detach(&device),
-        Command::AttachAll => attach_all(),
+        Command::AttachAll => attach::attach_all(),
         Command::DetachAll => maps::remove(),
         Command::HandOver => maps::hand_over(),
     }

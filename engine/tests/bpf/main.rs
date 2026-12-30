@@ -4,7 +4,7 @@ mod reference;
 
 use glam::IVec2;
 use kernel::{Kernel, Report};
-use mousecurve_core::accel::{Profile, SpeedArgs};
+use mousecurve_core::accel::{AccelArgs, Mode, Profile, SpeedArgs, Vec2};
 use mousecurve_core::config::MouseSettings;
 use random::Random;
 use reference::Reference;
@@ -84,6 +84,29 @@ fn directions_and_carrying_follow_known_answers() {
 }
 
 #[test]
+fn negative_sensitivity_moves_backwards() {
+    let constant = |sensitivity| AccelArgs {
+        mode: Mode::Lookup,
+        gain: false,
+        lookup_points: vec![[1.0, sensitivity], [2.0, sensitivity]],
+        ..AccelArgs::default()
+    };
+    for (sensitivity, weight) in [(-0.5, 1.0), (0.5, 3.0)] {
+        for scale_smooth_halflife in [0.0, 5.0] {
+            let profile = Profile {
+                accel_x: constant(sensitivity),
+                range_weights: Vec2::splat(weight),
+                speed: SpeedArgs { scale_smooth_halflife, ..SpeedArgs::default() },
+                ..Profile::default()
+            };
+            let mut kernel = Kernel::new(&profile, &MouseSettings::default(), Report { bit: 8, size: 16 });
+            let moved = (0..100).map(|_| kernel.process(IVec2::new(100, 0), 1.0).0.x).last().unwrap();
+            assert!((moved + 50).abs() <= 1, "{moved}: {profile:?}");
+        }
+    }
+}
+
+#[test]
 fn a_direction_without_movement_stays_still() {
     for whole in [true, false] {
         let speed = SpeedArgs { whole, output_smooth_halflife: 5.0, ..SpeedArgs::default() };
@@ -95,5 +118,24 @@ fn a_direction_without_movement_stays_still() {
         for _ in 0..30 {
             assert_eq!(kernel.process(IVec2::new(20, 0), 1.0).0.y, 0, "whole: {whole}");
         }
+    }
+}
+
+#[test]
+fn smoothing_passes_steadily_through_zero() {
+    let crossing = AccelArgs {
+        mode: Mode::Lookup,
+        gain: false,
+        lookup_points: vec![[100.0, 1.0], [200.0, -1.0]],
+        ..AccelArgs::default()
+    };
+    let speed = SpeedArgs { output_smooth_halflife: 5.0, ..SpeedArgs::default() };
+    let profile = Profile { accel_x: crossing, speed, ..Profile::default() };
+    let mut kernel = Kernel::new(&profile, &MouseSettings::default(), Report { bit: 8, size: 16 });
+    let mut moved = (0..30).map(|_| kernel.process(IVec2::new(100, 0), 1.0).0.x).last().unwrap();
+    for i in 0..30 {
+        let next = kernel.process(IVec2::new(if i % 2 == 0 { 149 } else { 151 }, 0), 1.0).0.x;
+        assert!((next - moved).abs() < 40, "{moved} then {next}");
+        moved = next;
     }
 }

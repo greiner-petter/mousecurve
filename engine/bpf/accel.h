@@ -125,33 +125,30 @@ static __always_inline __s64 smoothed_sensitivity(const struct params *p, const 
 	return smooth(&p->sensitivity_filter, &smoothers->sensitivity, weighted, time_q16);
 }
 
-static __always_inline struct vector smooth_length(const struct params *p, struct smoother *smoother,
-						   struct vector motion, __s64 time_q16)
+static __always_inline struct vector scale_smoothly(const struct params *p, struct smoother *smoother,
+						    struct vector motion, __s64 sensitivity_q16, __s64 time_q16)
 {
 	if (!p->motion_filter.enabled)
-		return motion;
+		return scale(motion, sensitivity_q16);
 	__s64 length = length_of(motion);
+	__s64 scaled = clamp((length * sensitivity_q16) >> 16, -MOTION_LIMIT_Q16, MOTION_LIMIT_Q16);
+	__s64 smoothed = smooth(&p->motion_filter, smoother, scaled, time_q16);
 
 	if (!length)
 		return motion;
-	__s64 smoothed = smooth(&p->motion_filter, smoother, length, time_q16);
-
 	return (struct vector){
 		.x = (motion.x * ONE_Q30 / length * smoothed) >> 30,
 		.y = (motion.y * ONE_Q30 / length * smoothed) >> 30,
 	};
 }
 
-static __always_inline struct vector accelerate_whole(const struct params *p, struct axis_smoothers *smoothers,
-						      struct vector motion, struct vector speed,
-						      __s64 vertical_share, __s64 time_q16)
+static __always_inline __s64 combined_sensitivity(const struct params *p, struct axis_smoothers *smoothers,
+						  struct vector speed, __s64 vertical_share, __s64 time_q16)
 {
 	struct vector weights = p->range_weights_q16;
 	__s64 weight = weights.x + ((vertical_share * (weights.y - weights.x)) >> 16);
-	__s64 sensitivity = smoothed_sensitivity(p, &p->tables[0], smoothers, combined_speed(p, speed.x, speed.y), weight,
-						 time_q16);
 
-	return scale(motion, sensitivity);
+	return smoothed_sensitivity(p, &p->tables[0], smoothers, combined_speed(p, speed.x, speed.y), weight, time_q16);
 }
 
 static __always_inline __s64 accelerate_axis(const struct params *p, const struct sensitivity_table *table,
@@ -170,7 +167,6 @@ static __always_inline __s64 to_normalized_dpi(__s64 motion, __s64 dpi_factor_q2
 
 static __always_inline __s64 scale_output(__s64 motion, __s64 positive_q16, __s64 negative_q16)
 {
-	motion = clamp(motion, -MOTION_LIMIT_Q16, MOTION_LIMIT_Q16);
 	return (motion * (motion < 0 ? negative_q16 : positive_q16)) >> 16;
 }
 
@@ -200,13 +196,15 @@ static __always_inline __u64 accelerate(const struct params *p, const struct mou
 		.y = axis_speed(v.y, per_ms_q24, p->domain_weights_q16.y),
 	};
 
+	__s64 sensitivity_q16 = ONE_Q16;
+
 	if (p->whole) {
-		v = accelerate_whole(p, &smoothers[0], v, speed, vertical_share, time_q16);
+		sensitivity_q16 = combined_sensitivity(p, &smoothers[0], speed, vertical_share, time_q16);
 	} else {
 		v.x = accelerate_axis(p, &p->tables[0], &smoothers[0], v.x, speed.x, p->range_weights_q16.x, time_q16);
 		v.y = accelerate_axis(p, &p->tables[1], &smoothers[1], v.y, speed.y, p->range_weights_q16.y, time_q16);
 	}
-	v = smooth_length(p, motion_smoother, v, time_q16);
+	v = scale_smoothly(p, motion_smoother, v, sensitivity_q16, time_q16);
 
 	motion->x = scale_output(v.x, p->right_q16, p->left_q16);
 	motion->y = scale_output(v.y, p->down_q16, p->up_q16);

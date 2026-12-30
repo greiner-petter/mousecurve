@@ -15,7 +15,7 @@ const Q24: f64 = 16_777_216.0;
 const Q30: f64 = 1_073_741_824.0;
 const NS_PER_SECOND: u64 = 1_000_000_000;
 const MAX_SCALE: f64 = 256.0;
-const MAX_WEIGHT: f64 = 64.0;
+const MAX_WEIGHT: f64 = 1024.0;
 const MAX_DPI_FACTOR: f64 = 16.0;
 const MAX_LIMIT_SPEED: f64 = 65_536.0;
 const NORMALIZED_DPI: f64 = 1000.0;
@@ -59,7 +59,7 @@ pub struct Params {
     pub motion_filter: Filter,
     pub active: u32,
     pub whole: u32,
-    pub sensitivity_tables_q16: [[u32; TABLE_ENTRIES]; 2],
+    pub sensitivity_tables_q16: [[i32; TABLE_ENTRIES]; 2],
     pub norm_factors_q16: [u32; NORM_STEPS + 1],
     pub reserved: u32,
 }
@@ -79,6 +79,7 @@ pub struct MouseParams {
     pub enabled: u32,
     pub reserved: u32,
 }
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct Stats {
@@ -102,14 +103,15 @@ fn table_speeds() -> impl Iterator<Item = f64> {
     })
 }
 
-fn sensitivity_table(args: &AccelArgs) -> [u32; TABLE_ENTRIES] {
+fn sensitivity_table(args: &AccelArgs) -> [i32; TABLE_ENTRIES] {
     let curve = Curve::new(args);
     let mut table = [0; TABLE_ENTRIES];
     for (entry, speed) in table.iter_mut().zip(table_speeds()) {
-        *entry = q16(curve.sensitivity(speed), MAX_SCALE).max(0) as u32;
+        *entry = q16(curve.sensitivity(speed), MAX_SCALE) as i32;
     }
     table
 }
+
 fn norm_factors(lp_norm: f64) -> [u32; NORM_STEPS + 1] {
     let only_larger_axis = lp_norm <= 0.0 || lp_norm >= MAX_LP_NORM;
     let mut factors = [0; NORM_STEPS + 1];

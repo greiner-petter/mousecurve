@@ -30,7 +30,7 @@ struct filter {
 };
 
 struct sensitivity_table {
-	__u32 sensitivity_q16[TABLE_ENTRIES];
+	__s32 sensitivity_q16[TABLE_ENTRIES];
 };
 
 struct params {

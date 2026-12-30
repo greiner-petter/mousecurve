@@ -56,7 +56,7 @@ impl Random {
             [speed, if gain { speed * sensitivity } else { sensitivity }]
         };
         let lookup_points = vec![
-            lookup_point(0.5, 5.0, 0.5, 1.5),
+            lookup_point(0.5, 5.0, -1.5, 1.5),
             lookup_point(6.0, 20.0, 1.5, 3.0),
             lookup_point(21.0, 90.0, 3.0, 4.0),
         ];
@@ -97,8 +97,8 @@ impl Random {
                     scale_smooth_halflife: self.sometimes(0.0, 0.3, 20.0),
                     output_smooth_halflife: self.sometimes(0.0, 0.3, 20.0),
                 },
-                sensitivity: self.sometimes(1.0, 0.2, 3.0),
-                yx_ratio: self.sometimes(1.0, 0.3, 3.0),
+                sensitivity: self.sometimes(1.0, -3.0, 3.0),
+                yx_ratio: self.sometimes(1.0, -3.0, 3.0),
                 lr_ratio: self.sometimes(1.0, 0.3, 3.0),
                 ud_ratio: self.sometimes(1.0, 0.3, 3.0),
                 rotation_degrees: self.sometimes(0.0, -180.0, 180.0),

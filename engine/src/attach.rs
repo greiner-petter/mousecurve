@@ -1,5 +1,5 @@
 use crate::{layout, maps, skel};
-use anyhow::Context;
+use anyhow::{Context, bail};
 use libbpf_rs::skel::{OpenSkel, SkelBuilder};
 use mousecurve_core::engine::{self, HID_DEVICES, MICE_PIN, PARAMS_PIN, STATS_PIN};
 use std::fs;
@@ -44,6 +44,22 @@ pub fn attach(device: &str) -> anyhow::Result<()> {
     link.pin(&pin).with_context(|| format!("pinning {}", pin.display()))?;
     eprintln!("attached to {device} ({})", identity.name);
     maps::hand_over()
+}
+
+// After an upgrade, the pinned maps and programs are still the old version's.
+pub fn attach_all() -> anyhow::Result<()> {
+    maps::remove()?;
+    let mut failed = false;
+    for entry in fs::read_dir(HID_DEVICES)?.flatten() {
+        if let Err(error) = attach(&entry.file_name().to_string_lossy()) {
+            eprintln!("{error:#}");
+            failed = true;
+        }
+    }
+    if failed {
+        bail!("some mice failed");
+    }
+    Ok(())
 }
 
 pub fn detach(device: &str) -> anyhow::Result<()> {
