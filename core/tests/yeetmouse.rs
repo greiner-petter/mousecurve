@@ -5,13 +5,14 @@ use std::f64::consts::TAU;
 
 struct Imported {
     name: String,
+    left_out: Vec<String>,
     curve: Profile,
 }
 
 fn import(text: &str) -> anyhow::Result<Imported> {
     let mut config = Config::default();
-    let name = config.import(Source::YeetMouse, text)?;
-    Ok(Imported { name, curve: config.curve })
+    let summary = config.import(Source::YeetMouse, text)?;
+    Ok(Imported { name: summary.name, left_out: summary.left_out, curve: config.curve })
 }
 
 /// YeetMouse's driver formulas (driver/accel_modes.c), as the reference.
@@ -144,6 +145,12 @@ fn reads_names_numbers_and_lookup_points() {
         import("accelMode=AccelMode_Synchronous\naccel=8\nexponent=1\nmidpoint=0.5\nmotivity=1.6").unwrap();
     assert_eq!(synchronous.curve.accel_x.mode, Mode::Synchronous);
     assert_eq!(synchronous.curve.accel_x.sync_speed, 8.0);
+}
+
+#[test]
+fn angle_snapping_is_reported_as_left_out() {
+    assert!(import("sens=1\nas_threshold=0").unwrap().left_out.is_empty());
+    assert_eq!(import("sens=1\nas_threshold=10").unwrap().left_out, ["angle snapping"]);
 }
 
 #[test]

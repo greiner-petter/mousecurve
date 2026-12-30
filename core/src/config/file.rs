@@ -4,13 +4,12 @@ use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const VERSION: u32 = 1;
+const VERSION: u32 = 1;
 
 fn changed<T: PartialEq + Clone>(value: &T, default: &T) -> Option<T> {
     (value != default).then(|| value.clone())
 }
 
-/// A table of optional settings, each read from and written to a place in `$target`; unset means the default.
 macro_rules! settings {
     ($name:ident for $target:ty { $($key:ident: $type:ty = $($path:ident).+),* $(,)? }) => {
         #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -92,7 +91,6 @@ settings!(Motivity for AccelArgs {
 
 macro_rules! curves {
     ($($mode:ident),* $(,)?) => {
-        /// Each curve type takes only its own settings.
         #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
         #[serde(tag = "type", rename_all = "snake_case")]
         enum Curve {
@@ -131,7 +129,6 @@ macro_rules! curves {
 curves!(Classic, Natural, Synchronous, Power, Jump, Lookup, Motivity);
 
 impl Curve {
-    /// A cap's speed or sensitivity matters only when the cap uses it.
     fn drop_unused_cap(&mut self, mode: CapMode) {
         let (speed, sensitivity) = match self {
             Curve::Classic(curve) => (&mut curve.cap_speed, &mut curve.cap_sensitivity),
@@ -176,7 +173,7 @@ fn unless_default<T: Default + PartialEq>(table: T) -> Option<T> {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct ProfileFile {
+pub struct ProfileFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     sensitivity: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -196,7 +193,7 @@ struct ProfileFile {
 }
 
 impl ProfileFile {
-    fn read(profile: &Profile) -> Self {
+    pub fn read(profile: &Profile) -> Self {
         let default = Profile::default();
         let separate = !profile.speed.whole;
         let linked = Curve::read(&profile.accel_x);

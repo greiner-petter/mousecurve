@@ -157,9 +157,8 @@ impl Reference {
             motion = Vec2::new(motion.length().copysign(motion.x), 0.0);
         }
 
-        if p.speed_max > 0.0 {
-            motion = motion.clamp_length(p.speed_min / counts_to_speed, p.speed_max / counts_to_speed);
-        }
+        let fastest = if p.speed_max > 0.0 { p.speed_max } else { f64::INFINITY };
+        motion = motion.clamp_length(p.speed_min / counts_to_speed, fastest / counts_to_speed);
 
         let speed = (motion * counts_to_speed * p.domain_weights).abs().min(Vec2::splat(FASTEST_IN_TABLE));
         let longest = LONGEST_MOTION / self.dpi_factor;

@@ -4,14 +4,15 @@ use mousecurve_core::config::{Config, MouseSettings, Source};
 
 struct Imported {
     name: String,
+    left_out: Vec<String>,
     curve: Profile,
     mice: Vec<MouseSettings>,
 }
 
 fn import(text: &str) -> anyhow::Result<Imported> {
     let mut config = Config::default();
-    let name = config.import(Source::RawAccel, text)?;
-    Ok(Imported { name, curve: config.curve, mice: config.mice })
+    let summary = config.import(Source::RawAccel, text)?;
+    Ok(Imported { name: summary.name, left_out: summary.left_out, curve: config.curve, mice: config.mice })
 }
 
 const RAW_ACCEL_SETTINGS: &str = r#"{
@@ -54,7 +55,7 @@ const RAW_ACCEL_SETTINGS: &str = r#"{
         "syncSpeed": 5.0, "smooth": 0.5,
         "Cap / Jump": { "x": 15.0, "y": 1.5 },
         "Cap mode": "in_out",
-        "data": [1.0, 1.0, 10.0, 1.5]
+        "data": [1.1, 1.0, 10.0, 1.5]
       },
       "Input speed calculation parameters": {
         "Whole/combined accel (set false for 'by component' mode)": true,
@@ -91,12 +92,13 @@ fn imports_raw_accel_settings() {
     let imported = import(RAW_ACCEL_SETTINGS).unwrap();
     let profile = &imported.curve;
     assert_eq!(imported.name, "default");
+    assert_eq!(imported.left_out, ["the default DPI of 1600"]);
     assert_eq!(profile.accel_x.mode, Mode::Classic);
     assert_eq!(profile.accel_x.acceleration, 0.02);
     assert_eq!(profile.accel_x.cap.y, 2.0);
     assert_eq!(profile.accel_y.mode, Mode::Lookup);
     assert_eq!(profile.accel_y.cap_mode, CapMode::InputOutput);
-    assert_eq!(profile.accel_y.lookup_points, vec![[1.0, 1.0], [10.0, 1.5]]);
+    assert_eq!(profile.accel_y.lookup_points, vec![[1.1, 1.0], [10.0, 1.5]]);
     assert_eq!(profile.sensitivity, 1.2);
     assert_eq!(profile.rotation_degrees, 2.0);
     let mouse = &imported.mice[0];
@@ -119,4 +121,5 @@ fn only_the_first_profile_counts() {
         1,
     );
     assert_eq!(import(&broken_second).unwrap().name, "first");
+    assert!(import(&broken_second).unwrap().left_out.contains(&"all profiles after the first".to_owned()));
 }

@@ -1,5 +1,5 @@
-use super::Imported;
-use crate::accel::{AccelArgs, Axis, CapMode, Mode, Profile, Vec2, sample_curve, validate_profile};
+use super::{ImportSummary, Imported, validate_profile};
+use crate::accel::{AccelArgs, CapMode, Curve, Mode, Profile, Vec2};
 use anyhow::{Context, bail};
 use std::collections::HashMap;
 use std::f64::consts::TAU;
@@ -106,19 +106,14 @@ impl Settings {
     }
 }
 
-enum Shape {
-    Curve(AccelArgs),
-    Formula(Box<dyn Fn(f64) -> f64>),
-}
-
-fn shape(settings: &Settings) -> anyhow::Result<Shape> {
+fn curve(settings: &Settings) -> anyhow::Result<AccelArgs> {
     let number = |key, default| settings.number(key, default);
     let (a, e, m, k) =
         (number("accel", 0.1)?, number("exponent", 1.8)?, number("midpoint", 1.3)?, number("motivity", 1.5)?);
     let gain = number("usesmoothing", 1.0)? != 0.0;
     let cap = |cap: f64| Vec2::new(0.0, if gain { cap } else { 0.0 });
     let base = AccelArgs { gain, cap_mode: CapMode::Output, cap: Vec2::ZERO, ..AccelArgs::default() };
-    let args = match settings.mode()? {
+    Ok(match settings.mode()? {
         YeetMode::Current => AccelArgs { mode: Mode::NoAccel, ..base },
         YeetMode::Linear => {
             AccelArgs { mode: Mode::Classic, acceleration: a, exponent_classic: 2.0, cap: cap(m), ..base }
@@ -129,11 +124,10 @@ fn shape(settings: &Settings) -> anyhow::Result<Shape> {
         YeetMode::Power => {
             AccelArgs { mode: Mode::Power, scale: a, exponent_power: e, output_offset: m, cap: cap(k), ..base }
         }
-        // A logistic curve over speed, which Jump covers while its smoothing stays within 1.
-        YeetMode::Motivity if m >= TAU => {
+        YeetMode::Motivity if m <= 0.0 => bail!("mousecurve can not import Motivity with a midpoint of 0 or less"),
+        YeetMode::Motivity => {
             AccelArgs { mode: Mode::Jump, gain: false, cap: Vec2::new(m, a), smooth: TAU / m, ..base }
         }
-        YeetMode::Motivity => return Ok(Shape::Formula(Box::new(move |x| 1.0 + (a - 1.0) / (1.0 + (m - x).exp())))),
         YeetMode::Synchronous => {
             AccelArgs { mode: Mode::Synchronous, sync_speed: a, gamma: e, smooth: m, motivity: k, ..base }
         }
@@ -142,20 +136,7 @@ fn shape(settings: &Settings) -> anyhow::Result<Shape> {
         YeetMode::Lookup => {
             AccelArgs { mode: Mode::Lookup, gain: false, lookup_points: settings.lookup_points()?, ..base }
         }
-    };
-    Ok(Shape::Curve(args))
-}
-
-impl Shape {
-    fn at(&self, x: f64) -> f64 {
-        match self {
-            Shape::Curve(args) => {
-                let profile = Profile { accel_x: args.clone(), ..Profile::default() };
-                sample_curve(&profile, Axis::X, [x])[0].sensitivity
-            }
-            Shape::Formula(formula) => formula(x),
-        }
-    }
+    })
 }
 
 fn crossing(f: impl Fn(f64) -> f64, limit: f64, (mut low, mut high): (f64, f64)) -> f64 {
@@ -174,31 +155,31 @@ pub fn import(text: &str) -> anyhow::Result<Imported> {
     let number = |key, default| settings.number(key, default);
     let (sensitivity, pre_scale) = (number("sens", 1.0)?, number("prescale", 1.0)?);
     let (input_cap, offset, output_cap) = (number("incap", 0.0)?, number("offset", 0.0)?, number("outcap", 0.0)?);
-    let shape = shape(&settings)?;
-    let accel_x = match shape {
-        Shape::Curve(args) if offset == 0.0 && input_cap <= 0.0 && output_cap <= 0.0 && pre_scale == 1.0 => args,
-        shape => {
-            let uncapped = |x: f64| {
-                let x = if input_cap > 0.0 { (x * pre_scale).min(input_cap) } else { x * pre_scale };
-                shape.at(if x - offset > 0.0 { x - offset } else { LOWEST_SPEED })
-            };
-            let limit = if output_cap > 0.0 { output_cap / sensitivity } else { f64::INFINITY };
-            let grid = (0..SAMPLES)
-                .map(|i| (SAMPLE_START + (SAMPLE_STOP - SAMPLE_START) * i as f64 / (SAMPLES - 1) as f64).exp2());
-            let corners = [offset / pre_scale, input_cap / pre_scale];
-            let mut speeds: Vec<f64> = grid.chain(corners).filter(|x| x.is_finite() && *x > 0.0).collect();
-            speeds.sort_by(f64::total_cmp);
-            speeds.dedup();
-            let caps: Vec<f64> = speeds
-                .windows(2)
-                .filter(|pair| (uncapped(pair[0]) < limit) != (uncapped(pair[1]) < limit))
-                .map(|pair| crossing(uncapped, limit, (pair[0], pair[1])))
-                .collect();
-            speeds.extend(caps);
-            speeds.sort_by(f64::total_cmp);
-            let lookup_points = speeds.iter().map(|&x| [x, uncapped(x).min(limit)]).collect();
-            AccelArgs { mode: Mode::Lookup, gain: false, lookup_points, ..AccelArgs::default() }
-        }
+    let args = curve(&settings)?;
+    let accel_x = if offset == 0.0 && input_cap <= 0.0 && output_cap <= 0.0 && pre_scale == 1.0 {
+        args
+    } else {
+        let curve = Curve::new(&args);
+        let uncapped = |x: f64| {
+            let x = if input_cap > 0.0 { (x * pre_scale).min(input_cap) } else { x * pre_scale };
+            curve.sensitivity(if x - offset > 0.0 { x - offset } else { LOWEST_SPEED })
+        };
+        let limit = if output_cap > 0.0 { output_cap / sensitivity } else { f64::INFINITY };
+        let grid = (0..SAMPLES)
+            .map(|i| (SAMPLE_START + (SAMPLE_STOP - SAMPLE_START) * i as f64 / (SAMPLES - 1) as f64).exp2());
+        let corners = [offset / pre_scale, input_cap / pre_scale];
+        let mut speeds: Vec<f64> = grid.chain(corners).filter(|x| x.is_finite() && *x > 0.0).collect();
+        speeds.sort_by(f64::total_cmp);
+        speeds.dedup();
+        let caps: Vec<f64> = speeds
+            .windows(2)
+            .filter(|pair| (uncapped(pair[0]) < limit) != (uncapped(pair[1]) < limit))
+            .map(|pair| crossing(uncapped, limit, (pair[0], pair[1])))
+            .collect();
+        speeds.extend(caps);
+        speeds.sort_by(f64::total_cmp);
+        let lookup_points = speeds.iter().map(|&x| [x, uncapped(x).min(limit)]).collect();
+        AccelArgs { mode: Mode::Lookup, gain: false, lookup_points, ..AccelArgs::default() }
     };
     let curve = Profile {
         accel_x,
@@ -208,5 +189,8 @@ pub fn import(text: &str) -> anyhow::Result<Imported> {
         ..Profile::default()
     };
     validate_profile(&curve).context("YeetMouse")?;
-    Ok(Imported { name: "YeetMouse".to_owned(), curve, mice: Vec::new() })
+    let snaps = number("as_threshold", 0.0)? > 0.0;
+    let left_out = if snaps { vec!["angle snapping".to_owned()] } else { Vec::new() };
+    let summary = ImportSummary { name: "YeetMouse".to_owned(), left_out };
+    Ok(Imported { summary, curve, mice: Vec::new() })
 }

@@ -2,8 +2,7 @@ use crate::accel::Vec2;
 use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Mode {
     Classic,
     Jump,
@@ -43,8 +42,7 @@ impl Axis {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, SmartDefault, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq, SmartDefault)]
 pub struct AccelArgs {
     pub mode: Mode,
     #[default(true)]
@@ -81,8 +79,7 @@ pub struct AccelArgs {
     pub lookup_points: Vec<[f64; 2]>,
 }
 
-#[derive(Clone, Debug, PartialEq, SmartDefault, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq, SmartDefault)]
 pub struct SpeedArgs {
     #[default(true)]
     pub whole: bool,
@@ -93,8 +90,7 @@ pub struct SpeedArgs {
     pub output_smooth_halflife: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, SmartDefault, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, PartialEq, SmartDefault)]
 pub struct Profile {
     #[default(Vec2::ONE)]
     pub domain_weights: Vec2,

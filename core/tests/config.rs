@@ -94,7 +94,7 @@ fn invalid_values_name_their_setting() {
     let error = Config::parse("[profiles.Default.curve]\ntype = \"classic\"\npower = 0.5\n").unwrap_err();
     assert_eq!(format!("{error:#}"), "profiles.Default: curve: power must be greater than 1");
     let error = Config::parse("[profiles.Default]\nsensitivity = inf\n").unwrap_err();
-    assert_eq!(format!("{error:#}"), "profiles.Default.sensitivity must be a finite number");
+    assert_eq!(format!("{error:#}"), "profiles.Default: sensitivity must be a finite number");
 }
 
 #[test]

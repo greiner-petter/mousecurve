@@ -263,7 +263,7 @@ fn sections() -> Vec<Section> {
             "None",
             false,
             vec![
-                field!(speed("Minimum", "Slower movement counts as this speed, with a maximum set."), speed_min),
+                field!(speed("Minimum", "Slower movement counts as this speed; 0 is off."), speed_min),
                 field!(speed("Maximum", "Faster movement counts as this speed; 0 is off."), speed_max),
             ],
         ),

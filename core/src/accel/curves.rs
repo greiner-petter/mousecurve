@@ -33,9 +33,8 @@ impl Curve {
             Mode::Power => Curve::from_shape(args, power::shape(args)),
             Mode::Synchronous => Curve::from_shape(args, synchronous::shape(args)),
             Mode::Motivity => Curve::new(&motivity_as_synchronous(args)),
-            // A table would round off the corner.
-            Mode::Jump if args.gain && jump::is_step(args) => Curve::from_sensitivity(jump::step_sensitivity(args)),
-            Mode::Jump => Curve::from_shape(args, jump::shape(args)),
+            Mode::Jump if args.gain => Curve::from_sensitivity(jump::gain_sensitivity(args)),
+            Mode::Jump => Curve::from_sensitivity(jump::sensitivity(args)),
             Mode::Lookup => Curve::from_sensitivity(lookup::sensitivity(args)),
         }
     }

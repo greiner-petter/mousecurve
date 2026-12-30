@@ -14,6 +14,7 @@ use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
 pub use devices::{HID_DEVICES, identity, is_trackpad};
+pub(crate) use params::table_positions;
 pub use params::{MouseId, MouseParams, Params, Stats};
 
 pub const PIN_ROOT: &str = "/sys/fs/bpf/mousecurve";

@@ -5,8 +5,8 @@ use super::link::{self, Engine};
 use super::mice;
 use adw::prelude::*;
 use gtk::{gio, glib};
-use mousecurve_core::accel::{Profile, validate_profile};
-use mousecurve_core::config::{Config, Source};
+use mousecurve_core::accel::Profile;
+use mousecurve_core::config::{Config, Source, validate_profile};
 use mousecurve_core::engine;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -559,20 +559,24 @@ impl Window {
         }
         let Ok(file) = dialog.open_future(Some(&self.window)).await else { return };
         let mut imported = self.config.borrow().clone();
-        let name = file
+        let summary = file
             .load_contents_future()
             .await
             .map_err(anyhow::Error::from)
             .and_then(|(bytes, _)| imported.import(source, std::str::from_utf8(&bytes)?));
-        let name = match name {
-            Ok(name) => name,
+        let summary = match summary {
+            Ok(summary) => summary,
             Err(error) => return self.report(&error.context("Could not import")),
         };
         if imported.mice != self.config.borrow().mice {
             self.config.borrow_mut().mice = imported.mice;
             self.write();
         }
-        self.replace_with_undo(imported.curve, &format!("Imported “{name}”"));
+        let mut message = format!("Imported “{}”", summary.name);
+        if !summary.left_out.is_empty() {
+            message += &format!(" without {}", summary.left_out.join(", "));
+        }
+        self.replace_with_undo(imported.curve, &message);
     }
 
     fn show_about(self: Rc<Self>) {

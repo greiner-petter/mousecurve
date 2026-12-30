@@ -1,9 +1,10 @@
 mod file;
 mod rawaccel;
+mod validation;
 mod yeetmouse;
 
-use crate::accel::{Profile, non_finite, validate_profile};
-use anyhow::{Context, bail};
+use crate::accel::Profile;
+use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;
 use std::fs;
@@ -11,7 +12,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
-pub use file::VERSION;
+pub use validation::validate_profile;
 
 #[derive(Clone, Debug, PartialEq, SmartDefault)]
 pub struct Config {
@@ -77,10 +78,15 @@ impl Source {
     }
 }
 
-pub(crate) struct Imported {
+pub struct ImportSummary {
     pub name: String,
-    pub curve: Profile,
-    pub mice: Vec<MouseSettings>,
+    pub left_out: Vec<String>,
+}
+
+struct Imported {
+    summary: ImportSummary,
+    curve: Profile,
+    mice: Vec<MouseSettings>,
 }
 
 pub fn path() -> anyhow::Result<PathBuf> {
@@ -90,10 +96,6 @@ pub fn path() -> anyhow::Result<PathBuf> {
 
 impl Config {
     pub fn parse(text: &str) -> anyhow::Result<Self> {
-        let table: toml::Table = toml::from_str(text)?;
-        if let Some(path) = non_finite(&toml::Value::Table(table), "") {
-            bail!("{path} must be a finite number");
-        }
         let config = toml::from_str::<file::File>(text)?.config()?;
         validate_profile(&config.curve).with_context(|| format!("profiles.{}", config.profile))?;
         Ok(config)
@@ -108,7 +110,6 @@ impl Config {
         Self::parse(&text).with_context(|| format!("{} has a problem", path.display()))
     }
 
-    /// Only what differs from the defaults, and only the settings the chosen curves use.
     pub fn text(&self) -> anyhow::Result<String> {
         Ok(toml::to_string(&file::File::read(self))?)
     }
@@ -140,7 +141,7 @@ impl Config {
         &mut self.mice[index]
     }
 
-    pub fn import(&mut self, source: Source, text: &str) -> anyhow::Result<String> {
+    pub fn import(&mut self, source: Source, text: &str) -> anyhow::Result<ImportSummary> {
         let imported = match source {
             Source::RawAccel => rawaccel::import(text)?,
             Source::YeetMouse => yeetmouse::import(text)?,
@@ -151,6 +152,6 @@ impl Config {
                 self.mice.push(mouse);
             }
         }
-        Ok(imported.name)
+        Ok(imported.summary)
     }
 }

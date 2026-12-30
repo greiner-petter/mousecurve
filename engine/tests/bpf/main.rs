@@ -51,6 +51,23 @@ fn directions_and_carrying_follow_known_answers() {
     let narrow = Report { bit: 8, size: 8 };
     let cases = [
         (base(), wide, vec![([120, -45], 1.0, [120, -45])]),
+        (Profile { sensitivity: 0.0, ..base() }, wide, vec![([1000, -1000], 1.0, [0, 0])]),
+        (Profile { lr_ratio: -1.0, ud_ratio: 0.0, ..base() }, wide, vec![([-40, -10], 1.0, [40, 0])]),
+        (
+            Profile {
+                accel_x: AccelArgs {
+                    mode: Mode::Lookup,
+                    gain: false,
+                    lookup_points: vec![[1.0, 2.0]],
+                    ..AccelArgs::default()
+                },
+                range_weights: Vec2::new(-1.0, 1.0),
+                ..base()
+            },
+            wide,
+            vec![([100, 0], 1.0, [0, 0]), ([0, 100], 1.0, [0, 200]), ([100, 100], 1.0, [100, 100])],
+        ),
+        (Profile { speed_min: 5.0, ..base() }, wide, vec![([1, 0], 1.0, [5, 0])]),
         (Profile { rotation_degrees: 90.0, ..base() }, wide, vec![([1000, 0], 1.0, [0, 1000])]),
         (Profile { snap_degrees: 10.0, ..base() }, wide, vec![([1000, 100], 1.0, [1005, 0])]),
         (

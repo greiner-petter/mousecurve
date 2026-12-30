@@ -98,7 +98,7 @@ fn q16(value: f64, limit: f64) -> i64 {
     (value.clamp(-limit, limit) * Q16).round() as i64
 }
 
-fn table_positions() -> impl Iterator<Item = f64> {
+pub fn table_positions() -> impl Iterator<Item = f64> {
     (0..TABLE_ENTRIES).map(|k| {
         2f64.powi(TABLE_FIRST_OCTAVE + (k / TABLE_STEPS) as i32) * (1.0 + (k % TABLE_STEPS) as f64 / TABLE_STEPS as f64)
     })
@@ -149,7 +149,6 @@ impl Params {
         let snap = profile.snap_degrees.clamp(0.0, 45.0).to_radians();
         let q30 = |value: f64| (value * Q30).round() as i64;
         let speed = |value: f64| (value.clamp(0.0, MAX_LIMIT_SPEED) * Q24).round() as u64;
-        let limited = profile.speed_max > 0.0 && profile.speed_min <= profile.speed_max;
         let weights = |weights: Vec2| weights.to_array().map(|weight| q16(weight, MAX_WEIGHT));
         let horizontal = profile.sensitivity;
         let vertical = profile.sensitivity * profile.yx_ratio;
@@ -157,8 +156,8 @@ impl Params {
             rotation_cos_q30: q30(rotation.cos()),
             rotation_sin_q30: q30(rotation.sin()),
             snap_tan_q30: q30(snap.tan()),
-            speed_min_q24: if limited { speed(profile.speed_min) } else { 0 },
-            speed_max_q24: if limited { speed(profile.speed_max) } else { u64::MAX },
+            speed_min_q24: speed(profile.speed_min),
+            speed_max_q24: if profile.speed_max > 0.0 { speed(profile.speed_max) } else { u64::MAX },
             domain_weights_q16: weights(profile.domain_weights),
             range_weights_q16: weights(profile.range_weights),
             right_q16: q16(horizontal, MAX_SCALE),

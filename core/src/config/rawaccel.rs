@@ -1,5 +1,5 @@
-use super::{Imported, MouseIdentity, MouseSettings};
-use crate::accel::{AccelArgs, CapMode, Mode, Profile, SpeedArgs, Vec2, validate_profile};
+use super::{ImportSummary, Imported, MouseIdentity, MouseSettings, validate_profile};
+use crate::accel::{AccelArgs, CapMode, Mode, Profile, SpeedArgs, Vec2};
 use anyhow::{Context, bail};
 use serde_json::Value;
 
@@ -37,11 +37,10 @@ fn curve(raw: &Value) -> anyhow::Result<AccelArgs> {
     ];
     let mode = choice(raw, "mode", d.mode, &modes)?;
     let cap_modes = [("in_out", CapMode::InputOutput), ("input", CapMode::Input), ("output", CapMode::Output)];
-    // Raw Accel keeps the table as single precision pairs.
     let data: Vec<f64> = raw
         .get("data")
         .and_then(Value::as_array)
-        .map(|data| data.iter().filter_map(Value::as_f64).map(|v| f64::from(v as f32)).collect())
+        .map(|data| data.iter().filter_map(Value::as_f64).collect())
         .unwrap_or_default();
     let lookup_points = if mode == Mode::Lookup { data.as_chunks::<2>().0.to_vec() } else { Vec::new() };
     Ok(AccelArgs {
@@ -117,17 +116,35 @@ fn vendor_and_product(id: &str) -> Option<(u16, u16)> {
     Some((hex_after("VID_")?, hex_after("PID_")?))
 }
 
-fn mouse(raw: &Value) -> Option<MouseSettings> {
-    let (vendor, product) = vendor_and_product(raw.get("id")?.as_str()?)?;
-    let none = Value::Null;
-    let config = raw.get("config").unwrap_or(&none);
+fn device_config(config: &Value, identity: MouseIdentity) -> MouseSettings {
     let whole = |key| config.get(key).and_then(Value::as_u64).and_then(|v| u32::try_from(v).ok()).unwrap_or_default();
-    Some(MouseSettings {
-        identity: MouseIdentity { vendor, product, ..MouseIdentity::default() },
+    MouseSettings {
+        identity,
         enabled: !flag(config, "disable", false),
         dpi: whole("DPI (normalizes input speed unit: counts/ms -> in/s)"),
         polling_rate: whole("Polling rate Hz (keep at 0 for automatic adjustment)"),
-    })
+    }
+}
+
+fn mouse(raw: &Value) -> Option<MouseSettings> {
+    let (vendor, product) = vendor_and_product(raw.get("id")?.as_str()?)?;
+    let identity = MouseIdentity { vendor, product, ..MouseIdentity::default() };
+    Some(device_config(raw.get("config").unwrap_or(&Value::Null), identity))
+}
+
+fn left_out(raw: &Value) -> Vec<String> {
+    let defaults = raw.get("defaultDeviceConfig").unwrap_or(&Value::Null);
+    let defaults = device_config(defaults, MouseIdentity::default());
+    let profiles = raw.get("profiles").and_then(Value::as_array).map_or(0, Vec::len);
+    [
+        (defaults.dpi > 0, format!("the default DPI of {}", defaults.dpi)),
+        (defaults.polling_rate > 0, format!("the default polling rate of {} Hz", defaults.polling_rate)),
+        (!defaults.enabled, "switching mice off by default".to_owned()),
+        (profiles > 1, "all profiles after the first".to_owned()),
+    ]
+    .into_iter()
+    .filter_map(|(present, setting)| present.then_some(setting))
+    .collect()
 }
 
 pub fn import(json: &str) -> anyhow::Result<Imported> {
@@ -138,5 +155,5 @@ pub fn import(json: &str) -> anyhow::Result<Imported> {
         .and_then(|curve| validate_profile(&curve).map(|()| curve))
         .with_context(|| format!("profile \"{name}\""))?;
     let mice = raw.get("devices").and_then(Value::as_array).into_iter().flatten().filter_map(mouse).collect();
-    Ok(Imported { name, curve, mice })
+    Ok(Imported { summary: ImportSummary { name, left_out: left_out(&raw) }, curve, mice })
 }

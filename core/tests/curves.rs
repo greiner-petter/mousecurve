@@ -114,6 +114,25 @@ fn smooth_jump_is_halfway_at_the_step() {
 }
 
 #[test]
+fn jump_smoothing_fades_in_without_a_threshold() {
+    for gain in [false, true] {
+        let at = |smooth| sensitivity(&AccelArgs { cap: Vec2::new(1.0, 2.0), smooth, ..args(Mode::Jump, gain) }, 1.1);
+        assert_close(at(0.999), at(1.001), 1e-3);
+        assert_close(at(1e-6), at(0.0), 1e-6);
+    }
+}
+
+#[test]
+fn smooth_jump_gain_is_the_slope_of_its_output() {
+    for smooth in [0.02, 0.5, 3.0] {
+        let jump = |gain| AccelArgs { cap: Vec2::new(10.0, -1.0), smooth, ..args(Mode::Jump, gain) };
+        for speed in [0.5, 9.0, 10.0, 11.0, 300.0] {
+            assert_close(gain_at(jump(true), speed), sensitivity(&jump(false), speed), 1e-3);
+        }
+    }
+}
+
+#[test]
 fn synchronous_is_one_at_sync_speed_and_bounded_by_motivity() {
     for smooth in [0.0, 0.4] {
         let curve = AccelArgs { sync_speed: 8.0, motivity: 1.6, gamma: 1.2, smooth, ..args(Mode::Synchronous, false) };
