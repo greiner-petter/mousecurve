@@ -12,8 +12,9 @@ use std::fmt;
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 
-pub use devices::{HID_DEVICES, identity, is_trackpad};
+pub use devices::{HID_DEVICES, identity, is_mouse, is_trackpad};
 pub(crate) use params::table_positions;
 pub use params::{MouseId, MouseParams, Params, Stats};
 
@@ -22,6 +23,7 @@ pub const PARAMS_PIN: &str = "/sys/fs/bpf/mousecurve/params";
 pub const MICE_PIN: &str = "/sys/fs/bpf/mousecurve/mice";
 pub const STATS_PIN: &str = "/sys/fs/bpf/mousecurve/stats";
 pub const LINKS: &str = "/sys/fs/bpf/mousecurve/links";
+pub const FAILURES: &str = "/run/mousecurve";
 const KEY: [u8; 4] = [0; 4];
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -29,6 +31,18 @@ pub struct Mouse {
     pub device: String,
     #[serde(flatten)]
     pub identity: MouseIdentity,
+    pub problem: Option<String>,
+}
+
+impl Mouse {
+    fn new(device: String, problem: Option<String>) -> Self {
+        let identity = identity(&Path::new(HID_DEVICES).join(&device)).unwrap_or_default();
+        Self { device, identity, problem }
+    }
+
+    pub fn works(&self) -> bool {
+        self.problem.is_none()
+    }
 }
 
 // The BPF filesystem refuses names with dots.
@@ -36,14 +50,21 @@ pub fn link(device: &str) -> PathBuf {
     Path::new(LINKS).join(device.replace('.', "_"))
 }
 
-pub fn attached() -> Vec<Mouse> {
-    let Ok(entries) = fs::read_dir(LINKS) else { return Vec::new() };
-    let mut mice: Vec<Mouse> = entries
-        .flatten()
-        .filter_map(|entry| entry.file_name().into_string().ok())
-        .map(|name| name.replace('_', "."))
-        .map(|device| Mouse { identity: identity(&Path::new(HID_DEVICES).join(&device)).unwrap_or_default(), device })
-        .collect();
+pub fn failure(device: &str) -> PathBuf {
+    Path::new(FAILURES).join(device)
+}
+
+fn file_names(folder: &str) -> impl Iterator<Item = String> {
+    fs::read_dir(folder).into_iter().flatten().flatten().filter_map(|entry| entry.file_name().into_string().ok())
+}
+
+pub fn mice() -> Vec<Mouse> {
+    let attached = file_names(LINKS).map(|name| Mouse::new(name.replace('_', "."), None));
+    let failed = file_names(FAILURES).filter_map(|device| {
+        let problem = fs::read_to_string(failure(&device)).ok()?;
+        Some(Mouse::new(device, Some(problem)))
+    });
+    let mut mice: Vec<Mouse> = attached.chain(failed).collect();
     mice.sort_by(|a, b| a.device.cmp(&b.device));
     mice
 }
@@ -107,7 +128,7 @@ pub fn apply(config: &Config) -> anyhow::Result<usize> {
         }
     }
     write(&Params::new(&config.curve, config.active), &mice)?;
-    Ok(attached().len())
+    Ok(file_names(LINKS).count())
 }
 
 pub fn switch_off() -> anyhow::Result<()> {
@@ -125,5 +146,7 @@ pub fn stats() -> anyhow::Result<Stats> {
 }
 
 pub fn supported() -> bool {
-    Btf::from_vmlinux().is_ok_and(|btf| btf.type_by_name::<Struct>("hid_bpf_ops").is_some())
+    static SUPPORTED: LazyLock<bool> =
+        LazyLock::new(|| Btf::from_vmlinux().is_ok_and(|btf| btf.type_by_name::<Struct>("hid_bpf_ops").is_some()));
+    *SUPPORTED
 }

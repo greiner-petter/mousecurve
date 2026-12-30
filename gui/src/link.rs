@@ -1,49 +1,21 @@
 use gtk::glib;
-use mousecurve_core::engine::{self, Mouse};
-use std::cell::{Cell, OnceCell, RefCell};
+use mousecurve_core::engine;
+use mousecurve_core::status::Status;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
 const STATUS_INTERVAL: Duration = Duration::from_secs(1);
 const SPEED_INTERVAL: Duration = Duration::from_millis(16);
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum Engine {
-    Unknown,
-    Unsupported,
-    Detached,
-    Unreachable(String),
-    Attached(Vec<Mouse>),
-}
-
-impl Engine {
-    pub fn mice(&self) -> &[Mouse] {
-        match self {
-            Engine::Attached(mice) => mice,
-            _ => &[],
-        }
-    }
-}
-
-fn read(supported: &OnceCell<bool>) -> Engine {
-    let mice = engine::attached();
-    match mice.first().map(|_| engine::reachable()) {
-        Some(Ok(())) => Engine::Attached(mice),
-        Some(Err(error)) => Engine::Unreachable(format!("{error:#}")),
-        None if *supported.get_or_init(engine::supported) => Engine::Detached,
-        None => Engine::Unsupported,
-    }
-}
-
-pub fn follow(on_engine: impl Fn(&Engine) + 'static, on_speed: impl Fn(f64) + 'static) {
-    let state = Rc::new(RefCell::new(Engine::Unknown));
-    let supported = OnceCell::new();
-    let watched = Rc::clone(&state);
+pub fn follow(on_status: impl Fn(&Status) + 'static, on_speed: impl Fn(f64) + 'static) {
+    let status: Rc<RefCell<Option<Status>>> = Rc::default();
+    let watched = Rc::clone(&status);
     let poll_status = move || {
-        let next = read(&supported);
-        if next != *watched.borrow() {
-            on_engine(&next);
-            *watched.borrow_mut() = next;
+        let next = Status::read();
+        if watched.borrow().as_ref() != Some(&next) {
+            on_status(&next);
+            *watched.borrow_mut() = Some(next);
         }
         glib::ControlFlow::Continue
     };
@@ -52,7 +24,7 @@ pub fn follow(on_engine: impl Fn(&Engine) + 'static, on_speed: impl Fn(f64) + 's
 
     let last = Cell::new(None);
     glib::timeout_add_local(SPEED_INTERVAL, move || {
-        if !state.borrow().mice().is_empty()
+        if status.borrow().as_ref().is_some_and(Status::reachable)
             && let Ok(stats) = engine::stats()
             && last.replace(Some(stats.reports)).is_some_and(|last| last != stats.reports)
         {

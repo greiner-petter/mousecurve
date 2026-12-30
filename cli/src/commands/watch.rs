@@ -1,5 +1,6 @@
-use crate::commands::status::Status;
+use crate::commands::status;
 use clap::ValueEnum;
+use mousecurve_core::status::Status;
 use std::io::{self, Write};
 use std::thread::sleep;
 use std::time::Duration;
@@ -20,7 +21,7 @@ fn line(format: Format, status: &Status) -> anyhow::Result<String> {
         Format::Json => serde_json::to_string(status)?,
         Format::Waybar => {
             let mut tooltip = vec![format!("mousecurve: {state}")];
-            tooltip.extend(status.details());
+            tooltip.extend(status::lines(status));
             serde_json::to_string(&serde_json::json!({
                 "text": state,
                 "alt": state,

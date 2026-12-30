@@ -1,8 +1,9 @@
-use crate::{layout, maps, skel};
+use crate::{layout, maps, session, skel};
 use anyhow::{Context, bail};
 use libbpf_rs::skel::{OpenSkel, SkelBuilder};
-use mousecurve_core::engine::{self, HID_DEVICES, MICE_PIN, PARAMS_PIN, STATS_PIN};
+use mousecurve_core::engine::{self, FAILURES, HID_DEVICES, MICE_PIN, PARAMS_PIN, STATS_PIN};
 use std::fs;
+use std::io;
 use std::mem::MaybeUninit;
 use std::path::Path;
 
@@ -11,23 +12,25 @@ fn hid_id(device: &str) -> anyhow::Result<i32> {
     i32::from_str_radix(suffix, 16).with_context(|| format!("{device} is not a HID device name"))
 }
 
-pub fn attach(device: &str) -> anyhow::Result<()> {
+fn load_if_mouse(device: &str) -> anyhow::Result<bool> {
     let sysfs = Path::new(HID_DEVICES).join(device);
     // udev sends "bind" once the driver is there, and with it the input devices that name a mouse.
     if !sysfs.join("driver").exists() {
-        return Ok(());
+        return Ok(false);
     }
+    detach(device)?;
     // An earlier "add" can come before the input devices that tell a trackpad from a mouse.
     if engine::is_trackpad(&sysfs) {
-        return detach(device);
+        return Ok(false);
     }
     let descriptor = fs::read(sysfs.join("report_descriptor")).with_context(|| format!("reading {device}"))?;
-    let Some(layout) = layout::find(&descriptor).with_context(|| format!("reading {device}'s reports"))? else {
-        return Ok(());
+    let layout = match layout::find(&descriptor) {
+        Ok(Some(layout)) => layout,
+        Err(error) if engine::is_mouse(&sysfs) => return Err(error.context(format!("reading {device}'s reports"))),
+        Ok(None) | Err(_) => return Ok(false),
     };
     let identity = engine::identity(&sysfs)?;
     maps::open_folders().context("preparing the BPF folders")?;
-    detach(device)?;
 
     let mut storage = MaybeUninit::uninit();
     let mut open = skel::MousecurveSkelBuilder::default().open(&mut storage).context("opening the BPF object")?;
@@ -43,7 +46,36 @@ pub fn attach(device: &str) -> anyhow::Result<()> {
     let pin = engine::link(device);
     link.pin(&pin).with_context(|| format!("pinning {}", pin.display()))?;
     eprintln!("attached to {device} ({})", identity.name);
-    maps::hand_over()
+    Ok(true)
+}
+
+fn try_attach(device: &str) -> anyhow::Result<bool> {
+    let is_mouse = load_if_mouse(device);
+    if let Err(error) = &is_mouse {
+        let path = engine::failure(device);
+        let record = || -> io::Result<()> {
+            fs::create_dir_all(FAILURES)?;
+            maps::set_mode(FAILURES, 0o755)?;
+            fs::write(&path, format!("{error:#}"))?;
+            maps::set_mode(&path, 0o644)
+        };
+        record().with_context(|| format!("writing {}", path.display()))?;
+    }
+    is_mouse
+}
+
+fn tell_user() -> anyhow::Result<()> {
+    maps::hand_over()?;
+    session::start_service();
+    Ok(())
+}
+
+pub fn attach(device: &str) -> anyhow::Result<()> {
+    let is_mouse = try_attach(device);
+    if !matches!(is_mouse, Ok(false)) {
+        tell_user()?;
+    }
+    is_mouse.map(drop)
 }
 
 // After an upgrade, the pinned maps and programs are still the old version's.
@@ -51,11 +83,12 @@ pub fn attach_all() -> anyhow::Result<()> {
     maps::remove()?;
     let mut failed = false;
     for entry in fs::read_dir(HID_DEVICES)?.flatten() {
-        if let Err(error) = attach(&entry.file_name().to_string_lossy()) {
+        if let Err(error) = try_attach(&entry.file_name().to_string_lossy()) {
             eprintln!("{error:#}");
             failed = true;
         }
     }
+    tell_user()?;
     if failed {
         bail!("some mice failed");
     }
@@ -63,6 +96,8 @@ pub fn attach_all() -> anyhow::Result<()> {
 }
 
 pub fn detach(device: &str) -> anyhow::Result<()> {
-    let pin = engine::link(device);
-    maps::ignore_missing(fs::remove_file(&pin)).with_context(|| format!("removing {}", pin.display()))
+    for path in [engine::link(device), engine::failure(device)] {
+        maps::ignore_missing(fs::remove_file(&path)).with_context(|| format!("removing {}", path.display()))?;
+    }
+    Ok(())
 }

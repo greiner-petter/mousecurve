@@ -256,10 +256,9 @@ fn parse_id(id: &str) -> Option<(u16, u16)> {
 
 impl MouseFile {
     fn read(mouse: &MouseSettings) -> Option<Self> {
-        let MouseIdentity { name, vendor, product } = &mouse.identity;
         let file = Self {
-            id: format!("{vendor:04x}:{product:04x}"),
-            name: name.clone(),
+            id: mouse.identity.id(),
+            name: mouse.identity.name.clone(),
             enabled: changed(&mouse.enabled, &true),
             dpi: changed(&mouse.dpi, &0),
             polling_rate: changed(&mouse.polling_rate, &0),

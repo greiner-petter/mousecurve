@@ -24,7 +24,8 @@ pub fn seat_user() -> Option<User> {
     User::from_uid(Uid::from_raw(uid)).ok().flatten()
 }
 
-pub fn start_service(user: &User) {
+pub fn start_service() {
+    let Some(user) = seat_user() else { return };
     let started = Command::new("systemctl")
         .args(["--user", "start", "--no-block", "mousecurve.service"])
         .env_clear()

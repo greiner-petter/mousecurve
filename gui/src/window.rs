@@ -1,13 +1,14 @@
 use super::desktop::{self, Desktop};
 use super::editor::Editor;
 use super::graph::Graph;
-use super::link::{self, Engine};
+use super::link;
 use super::mice;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use mousecurve_core::accel::Profile;
 use mousecurve_core::config::{Config, Source, validate_profile};
-use mousecurve_core::engine;
+use mousecurve_core::engine::{self, Mouse};
+use mousecurve_core::status::Status;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
@@ -34,7 +35,7 @@ pub struct Window {
     config: Rc<RefCell<Config>>,
     saved: RefCell<Config>,
     pending_save: RefCell<Option<glib::SourceId>>,
-    engine: RefCell<Engine>,
+    status: RefCell<Option<Status>>,
     apply_problem: RefCell<String>,
     curve_problem: RefCell<String>,
     file_problem: RefCell<Option<String>>,
@@ -87,7 +88,7 @@ impl Window {
                 config,
                 saved,
                 pending_save: RefCell::new(None),
-                engine: RefCell::new(Engine::Unknown),
+                status: RefCell::new(None),
                 apply_problem: RefCell::new(String::new()),
                 curve_problem: RefCell::new(String::new()),
                 file_problem: RefCell::new(None),
@@ -103,8 +104,8 @@ impl Window {
         window.set_file_problem(file_problem);
         window.watch_files();
         link::follow(
-            weak!(&window, |window, engine| {
-                window.engine_changed(engine);
+            weak!(&window, |window, status| {
+                window.status_changed(status);
             }),
             weak!(&window, |window, speed| {
                 if window.config.borrow().active {
@@ -459,13 +460,15 @@ impl Window {
         }
     }
 
-    fn engine_changed(&self, engine: &Engine) {
-        let mice_changed = engine.mice() != self.engine.borrow().mice();
-        *self.engine.borrow_mut() = engine.clone();
-        if mice_changed {
+    fn status_changed(&self, status: &Status) {
+        let engine = |status: &Status| {
+            (status.reachable(), status.mice.iter().map(|entry| entry.mouse.clone()).collect::<Vec<_>>())
+        };
+        let previous = self.status.replace(Some(status.clone()));
+        if previous.as_ref().map(engine) != Some(engine(status)) {
             self.desktop_accelerates.set(self.desktop.accelerates());
             self.kernel_driver.set(desktop::kernel_driver());
-            if matches!(engine, Engine::Attached(_)) {
+            if status.reachable() {
                 self.apply(&self.saved.borrow().clone());
             }
         }
@@ -481,13 +484,8 @@ impl Window {
                 BannerAction::ShowFileProblem,
             );
         }
-        match &*self.engine.borrow() {
-            Engine::Unsupported => {
-                return plain("This kernel lacks HID-BPF; mousecurve needs Linux 6.11 or newer".into());
-            }
-            Engine::Detached => return plain("No mouse has mousecurve attached yet; reconnect your mouse".into()),
-            Engine::Unreachable(problem) => return plain(format!("Can not reach your mice: {problem}")),
-            Engine::Unknown | Engine::Attached(_) => {}
+        if let Some(problem) = self.status.borrow().as_ref().and_then(|status| status.problem.clone()) {
+            return plain(problem);
         }
         if !self.curve_problem.borrow().is_empty() {
             plain(format!("The curve is not saved: {}", self.curve_problem.borrow()))
@@ -529,7 +527,14 @@ impl Window {
     }
 
     fn show_mice(self: Rc<Self>) {
-        let connected = self.engine.borrow().mice().to_vec();
+        let connected: Vec<Mouse> = self
+            .status
+            .borrow()
+            .iter()
+            .flat_map(|status| &status.mice)
+            .map(|entry| entry.mouse.clone())
+            .filter(Mouse::works)
+            .collect();
         let weak = Rc::downgrade(&self);
         mice::present(
             &self.window,

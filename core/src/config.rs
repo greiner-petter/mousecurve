@@ -4,13 +4,11 @@ mod validation;
 mod yeetmouse;
 
 use crate::accel::Profile;
+use crate::storage;
 use anyhow::Context;
 use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;
-use std::fs;
-use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use tempfile::NamedTempFile;
 
 pub use validation::validate_profile;
 
@@ -44,6 +42,10 @@ pub struct MouseSettings {
 }
 
 impl MouseIdentity {
+    pub fn id(&self) -> String {
+        format!("{:04x}:{:04x}", self.vendor, self.product)
+    }
+
     /// The kernel program knows a mouse only by its vendor and product; the name is for people.
     pub fn same_model(&self, other: &Self) -> bool {
         (self.vendor, self.product) == (other.vendor, other.product)
@@ -102,11 +104,7 @@ impl Config {
     }
 
     pub fn load(path: &Path) -> anyhow::Result<Self> {
-        let text = match fs::read_to_string(path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Self::default()),
-            Err(error) => return Err(error).with_context(|| format!("reading {}", path.display())),
-        };
+        let Some(text) = storage::read(path)? else { return Ok(Self::default()) };
         Self::parse(&text).with_context(|| format!("{} has a problem", path.display()))
     }
 
@@ -116,17 +114,7 @@ impl Config {
 
     pub fn save(&self, path: &Path) -> anyhow::Result<()> {
         validate_profile(&self.curve)?;
-        let text = self.text()?;
-        let directory = path.parent().context("the config file has no folder")?;
-        let write = || -> io::Result<()> {
-            fs::create_dir_all(directory)?;
-            let mut file = NamedTempFile::new_in(directory)?;
-            file.write_all(text.as_bytes())?;
-            file.as_file().sync_all()?;
-            file.persist(path)?;
-            Ok(())
-        };
-        write().with_context(|| format!("writing {}", path.display()))
+        storage::write(path, &self.text()?)
     }
 
     pub fn mouse(&self, identity: &MouseIdentity) -> Option<&MouseSettings> {

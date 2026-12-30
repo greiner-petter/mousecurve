@@ -1,6 +1,6 @@
 use anyhow::{Context, bail};
 use clap::Parser;
-use mousecurve_engine::{attach, maps};
+use mousecurve_engine::{attach, maps, session};
 use nix::unistd::Uid;
 use std::fs::File;
 
@@ -32,6 +32,12 @@ fn main() -> anyhow::Result<()> {
         Command::Detach { device } => attach::detach(&device),
         Command::AttachAll => attach::attach_all(),
         Command::DetachAll => maps::remove(),
-        Command::HandOver => maps::hand_over(),
+        Command::HandOver => {
+            let owner_changed = maps::hand_over()?;
+            if owner_changed {
+                session::start_service();
+            }
+            Ok(())
+        }
     }
 }

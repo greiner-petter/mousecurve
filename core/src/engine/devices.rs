@@ -32,6 +32,10 @@ fn moves_relatively(input: &Path) -> bool {
     has_bit(&relative, REL_X) && has_bit(&relative, REL_Y)
 }
 
+pub fn is_mouse(device: &Path) -> bool {
+    inputs(device).any(|input| moves_relatively(&input))
+}
+
 fn input_name(device: &Path) -> Option<String> {
     let input = inputs(device).find(|path| moves_relatively(path))?;
     Some(fs::read_to_string(input.join("name")).ok()?.trim_end().to_owned())
