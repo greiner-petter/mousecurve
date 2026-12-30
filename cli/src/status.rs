@@ -13,7 +13,8 @@ pub enum Format {
 }
 
 fn details(status: &Status) -> Vec<String> {
-    let mut lines = Vec::from_iter(status.problem.clone());
+    let mut lines = Vec::from_iter(status.profile.as_ref().map(|name| format!("profile: {name}")));
+    lines.extend(status.problem.clone());
     for entry in &status.mice {
         let identity = &entry.mouse.identity;
         let state = entry.state.to_string();

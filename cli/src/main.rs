@@ -36,6 +36,8 @@ enum Command {
     Off,
     #[command(about = "Turn acceleration on if it is off, and off if it is on")]
     Toggle,
+    #[command(about = "List the profiles, or switch every mouse to one")]
+    Profile { name: Option<String> },
     #[command(about = "Print the speed of accelerated mice in counts per millisecond while they move")]
     Speed,
     #[command(about = "Check a settings file, by default the one in use")]
@@ -59,6 +61,8 @@ fn main() -> anyhow::Result<()> {
         Command::On => settings::set_active(|_| true),
         Command::Off => settings::set_active(|_| false),
         Command::Toggle => settings::set_active(|active| !active),
+        Command::Profile { name: None } => settings::list_profiles(),
+        Command::Profile { name: Some(name) } => settings::select_profile(&name),
         Command::Speed => speed::print(),
         Command::Check { file } => settings::check(file),
         Command::ImportRawaccel { file } => settings::import(Source::RawAccel, &file),

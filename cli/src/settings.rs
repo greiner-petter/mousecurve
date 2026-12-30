@@ -45,6 +45,20 @@ pub fn set_active(active: impl FnOnce(bool) -> bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub fn list_profiles() -> anyhow::Result<()> {
+    let config = load()?;
+    for (name, _) in config.profiles.iter() {
+        println!("{} {name}", if name == config.profiles.name() { "*" } else { " " });
+    }
+    Ok(())
+}
+
+pub fn select_profile(name: &str) -> anyhow::Result<()> {
+    change(|config| config.profiles.select(name))?;
+    println!("now using \"{name}\"");
+    Ok(())
+}
+
 pub fn import(source: Source, file: &Path) -> anyhow::Result<()> {
     let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
     let summary = change(|config| config.import(source, &text))?;

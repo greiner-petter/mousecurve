@@ -66,6 +66,13 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help]' \
 && ret=0
 ;;
+(profile)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help]' \
+'--help[Print help]' \
+'::name:_default' \
+&& ret=0
+;;
 (speed)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help]' \
@@ -136,6 +143,10 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(profile)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (speed)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
@@ -178,6 +189,7 @@ _mousecurvectl_commands() {
 'on:Turn acceleration on' \
 'off:Turn acceleration off; mice keep moving, without the curve' \
 'toggle:Turn acceleration on if it is off, and off if it is on' \
+'profile:List the profiles, or switch every mouse to one' \
 'speed:Print the speed of accelerated mice in counts per millisecond while they move' \
 'check:Check a settings file, by default the one in use' \
 'import-rawaccel:Add the profiles from a Raw Accel settings.json and use the first' \
@@ -211,6 +223,7 @@ _mousecurvectl__subcmd__help_commands() {
 'on:Turn acceleration on' \
 'off:Turn acceleration off; mice keep moving, without the curve' \
 'toggle:Turn acceleration on if it is off, and off if it is on' \
+'profile:List the profiles, or switch every mouse to one' \
 'speed:Print the speed of accelerated mice in counts per millisecond while they move' \
 'check:Check a settings file, by default the one in use' \
 'import-rawaccel:Add the profiles from a Raw Accel settings.json and use the first' \
@@ -260,6 +273,11 @@ _mousecurvectl__subcmd__help__subcmd__on_commands() {
     local commands; commands=()
     _describe -t commands 'mousecurvectl help on commands' commands "$@"
 }
+(( $+functions[_mousecurvectl__subcmd__help__subcmd__profile_commands] )) ||
+_mousecurvectl__subcmd__help__subcmd__profile_commands() {
+    local commands; commands=()
+    _describe -t commands 'mousecurvectl help profile commands' commands "$@"
+}
 (( $+functions[_mousecurvectl__subcmd__help__subcmd__speed_commands] )) ||
 _mousecurvectl__subcmd__help__subcmd__speed_commands() {
     local commands; commands=()
@@ -299,6 +317,11 @@ _mousecurvectl__subcmd__off_commands() {
 _mousecurvectl__subcmd__on_commands() {
     local commands; commands=()
     _describe -t commands 'mousecurvectl on commands' commands "$@"
+}
+(( $+functions[_mousecurvectl__subcmd__profile_commands] )) ||
+_mousecurvectl__subcmd__profile_commands() {
+    local commands; commands=()
+    _describe -t commands 'mousecurvectl profile commands' commands "$@"
 }
 (( $+functions[_mousecurvectl__subcmd__speed_commands] )) ||
 _mousecurvectl__subcmd__speed_commands() {

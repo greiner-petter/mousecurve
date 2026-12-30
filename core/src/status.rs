@@ -46,6 +46,8 @@ pub struct MouseStatus {
 pub struct Status {
     pub state: State,
     pub active: bool,
+    /// None if the settings file does not load.
+    pub profile: Option<String>,
     pub mice: Vec<MouseStatus>,
     pub problem: Option<String>,
 }
@@ -68,6 +70,7 @@ impl Status {
             Ok(config) => (config, None),
             Err(error) => (Config::default(), Some(format!("{error:#}"))),
         };
+        let profile = config_problem.is_none().then(|| config.profiles.name().to_owned());
         let (state, problem) = if config_problem.is_some() {
             (State::Problem, config_problem)
         } else if !supported {
@@ -96,7 +99,7 @@ impl Status {
                 MouseStatus { mouse, state }
             })
             .collect();
-        Self { state, active: config.active, mice, problem }
+        Self { state, active: config.active, profile, mice, problem }
     }
 
     pub fn reachable(&self) -> bool {

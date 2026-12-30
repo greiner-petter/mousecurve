@@ -1,4 +1,5 @@
 use anyhow::anyhow;
+use mousecurve_core::accel::Profile;
 use mousecurve_core::config::{Config, MouseIdentity};
 use mousecurve_core::engine::{Mouse, NotAtSeat};
 use mousecurve_core::status::{MouseState, State, Status};
@@ -30,6 +31,15 @@ fn mice_follow_the_settings() {
     let status = Status::new(Ok(config), mice, Ok(()), true);
     assert_eq!(status.state, State::Off);
     assert_eq!(states(&status), [MouseState::PassedThrough, MouseState::SwitchedOff]);
+}
+
+#[test]
+fn the_profile_in_use_is_known_only_with_a_readable_file() {
+    let mut config = Config::default();
+    let name = config.profiles.add("Gaming", Profile::default());
+    config.profiles.select(&name).unwrap();
+    assert_eq!(Status::new(Ok(config), vec![], Ok(()), true).profile.as_deref(), Some("Gaming"));
+    assert_eq!(Status::new(Err(anyhow!("bad file")), vec![], Ok(()), true).profile, None);
 }
 
 #[test]
