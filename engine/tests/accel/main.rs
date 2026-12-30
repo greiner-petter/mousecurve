@@ -9,72 +9,84 @@ use mousecurve_core::engine::{MouseId, MouseParams, Params, Stats};
 use reference::Pipeline;
 
 unsafe extern "C" {
-    static mousecurve_sizes: [u64; 5];
-    fn mousecurve_accelerate(
+    static mousecurve_sizes: [u64; 6];
+    fn mousecurve_report(
         params: *const Params,
         mouse: *const MouseParams,
         state: *mut State,
-        dx: i32,
-        dy: i32,
-        elapsed_ns: u64,
-        x: *mut i64,
-        y: *mut i64,
+        layout: *const Layout,
+        data: *mut u8,
+        now_ns: u64,
     ) -> u64;
-    fn mousecurve_take(value_q16: i64, carry_q16: *mut i64, minimum: i32, maximum: i32) -> i32;
-    fn mousecurve_rested(carry_q16: i64, elapsed_ns: u64) -> i64;
 }
 
-const FIELD_LIMIT: i32 = 32767;
 const REPORTS: usize = 4000;
+const X_BIT: u32 = 8;
 
-/// accel.h's accel_state: a total and a trend for each of two averages, three filters and two axes.
-type State = [i64; 24];
+#[repr(C)]
+#[derive(Default)]
+struct State {
+    averages: [i64; 24],
+    leftover: [i64; 2],
+    last_report_ns: u64,
+}
+
+#[repr(C)]
+struct Field {
+    bit: u32,
+    size: u32,
+    minimum: i32,
+    maximum: i32,
+}
+
+#[repr(C)]
+struct Layout {
+    report_id: u32,
+    fields: [Field; 2],
+}
 
 struct Kernel {
     params: Params,
     mouse: MouseParams,
-    limit: i32,
     state: State,
-    carry: [i64; 2],
+    layout: Layout,
+    now_ns: u64,
 }
 
 impl Kernel {
     fn new(profile: &Profile, mouse: &MouseSettings) -> Self {
+        Self::with_field_size(profile, mouse, 16)
+    }
+
+    fn with_field_size(profile: &Profile, mouse: &MouseSettings, size: u32) -> Self {
+        let maximum = (1 << (size - 1)) - 1;
+        let field = |bit| Field { bit, size, minimum: -maximum, maximum };
+        let now_ns = 1_000_000;
         Self {
             params: Params::new(profile, true),
             mouse: mouse.into(),
-            limit: FIELD_LIMIT,
-            state: [0; 24],
-            carry: [0; 2],
+            state: State { last_report_ns: now_ns, ..State::default() },
+            layout: Layout { report_id: 0, fields: [field(X_BIT), field(X_BIT + size)] },
+            now_ns,
         }
     }
 
     fn process(&mut self, counts: IVec2, elapsed_ms: f64) -> (IVec2, f64) {
-        let elapsed_ns = (elapsed_ms * 1e6) as u64;
-        let (mut x, mut y) = (0, 0);
-        // SAFETY: params, mouse and state outlive the call, state has accel_state's size and layout, and the call writes
-        // one i64 through each of x and y.
+        self.now_ns += (elapsed_ms * 1e6) as u64;
+        let size = self.layout.fields[0].size;
+        let mask = (1u64 << size) - 1;
+        let bits_around_the_fields = !((mask | mask << size) << X_BIT);
+        let motion = (counts.x as u64 & mask) | (counts.y as u64 & mask) << size;
+        let mut data = (bits_around_the_fields | motion << X_BIT).to_le_bytes();
+        // SAFETY: params, mouse, state and layout have the layouts of their C structs and outlive the call, and the
+        // fields lie within data.
         let speed = unsafe {
-            mousecurve_accelerate(
-                &self.params,
-                &self.mouse,
-                &mut self.state,
-                counts.x,
-                counts.y,
-                elapsed_ns,
-                &mut x,
-                &mut y,
-            )
+            mousecurve_report(&self.params, &self.mouse, &mut self.state, &self.layout, data.as_mut_ptr(), self.now_ns)
         };
-        // SAFETY: it only computes a number.
-        self.carry = self.carry.map(|carry| unsafe { mousecurve_rested(carry, elapsed_ns) });
-        let limit = self.limit;
-        let [carry_x, carry_y] = &mut self.carry;
-        // SAFETY: each carry is a valid i64 the call reads and writes.
-        let output = unsafe {
-            IVec2::new(mousecurve_take(x, carry_x, -limit, limit), mousecurve_take(y, carry_y, -limit, limit))
-        };
-        (output, speed as f64 / 65_536.0)
+        let report = u64::from_le_bytes(data);
+        assert_eq!(report & bits_around_the_fields, bits_around_the_fields, "the rest of the report changed");
+        let read = |bit: u32| ((report << (64 - bit - size)) as i64 >> (64 - size)) as i32;
+        (IVec2::new(read(X_BIT), read(X_BIT + size)), speed as f64 / 65_536.0)
     }
 }
 
@@ -259,9 +271,15 @@ fn profiles() -> Vec<(&'static str, Profile, MouseSettings)> {
 
 #[test]
 fn both_sides_agree_on_sizes() {
-    let sizes =
-        [size_of::<Params>(), size_of::<MouseId>(), size_of::<MouseParams>(), size_of::<Stats>(), size_of::<State>()];
-    // SAFETY: host.c defines five 64-bit numbers and never changes them.
+    let sizes = [
+        size_of::<Params>(),
+        size_of::<MouseId>(),
+        size_of::<MouseParams>(),
+        size_of::<Stats>(),
+        size_of::<Layout>(),
+        size_of::<State>(),
+    ];
+    // SAFETY: host.c defines six 64-bit numbers and never changes them.
     assert_eq!(sizes.map(|size| size as u64), unsafe { mousecurve_sizes });
 }
 

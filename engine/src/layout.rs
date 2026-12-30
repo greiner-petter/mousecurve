@@ -1,3 +1,7 @@
+#[cfg(test)]
+mod tests;
+
+use crate::skel::types;
 use anyhow::{anyhow, bail};
 use hidreport::{Field, FieldAttributes, Report, ReportDescriptor, VariableField};
 
@@ -7,10 +11,19 @@ const USAGE_Y: u16 = 0x31;
 const REPORT_BITS: usize = 64 * 8;
 const MAX_FIELD_BITS: usize = 16;
 
-pub struct Layout {
-    pub report_id: u8,
-    pub x: VariableField,
-    pub y: VariableField,
+fn field(field: &VariableField) -> anyhow::Result<types::field> {
+    let bits = &field.bits;
+    if bits.end > REPORT_BITS || !(2..=MAX_FIELD_BITS).contains(&bits.len()) {
+        bail!(
+            "X or Y lies beyond the first {REPORT_BITS} bits of the report, or is not 2 to {MAX_FIELD_BITS} bits wide"
+        );
+    }
+    Ok(types::field {
+        bit: bits.start as u32,
+        size: bits.len() as u32,
+        minimum: field.logical_minimum.into(),
+        maximum: field.logical_maximum.into(),
+    })
 }
 
 fn relative(report: &impl Report, usage: u16) -> Option<VariableField> {
@@ -26,22 +39,15 @@ fn relative(report: &impl Report, usage: u16) -> Option<VariableField> {
     })
 }
 
-/// None for devices without relative X and Y, like keyboards and tablets.
-pub fn find(descriptor: &[u8]) -> anyhow::Result<Option<Layout>> {
+pub fn find(descriptor: &[u8]) -> anyhow::Result<Option<types::layout>> {
     let descriptor = ReportDescriptor::try_from(descriptor).map_err(|error| anyhow!("{error:?}"))?;
-    let Some(layout) = descriptor.input_reports().iter().find_map(|report| {
-        let (x, y) = (relative(report, USAGE_X)?, relative(report, USAGE_Y)?);
-        Some(Layout { report_id: report.report_id().map_or(0, u8::from), x, y })
-    }) else {
+    let Some((report, x, y)) = descriptor
+        .input_reports()
+        .iter()
+        .find_map(|report| Some((report, relative(report, USAGE_X)?, relative(report, USAGE_Y)?)))
+    else {
         return Ok(None);
     };
-    if [&layout.x, &layout.y]
-        .iter()
-        .any(|field| field.bits.end > REPORT_BITS || field.bits.len() > MAX_FIELD_BITS || field.bits.len() < 2)
-    {
-        bail!(
-            "X or Y lies beyond the first {REPORT_BITS} bits of the report, or is not 2 to {MAX_FIELD_BITS} bits wide"
-        );
-    }
-    Ok(Some(layout))
+    let report_id = report.report_id().map_or(0, |id| u8::from(id).into());
+    Ok(Some(types::layout { report_id, x: field(&x)?, y: field(&y)? }))
 }

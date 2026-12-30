@@ -16,7 +16,7 @@ mousecurve is a prerelease. Expect rough edges, and changes to the settings file
 
 - Linux 6.11 or newer, built with HID-BPF (`CONFIG_HID_BPF`). Arch and Fedora kernels have it. After installing, `mousecurvectl status` tells you if yours does not.
 - systemd.
-- To build: Rust 1.89 or newer, clang, libbpf, GTK 4.14 or newer and libadwaita 1.7 or newer.
+- To build: Rust 1.89 or newer, clang 18 or newer, libbpf, GTK 4.14 or newer and libadwaita 1.7 or newer.
 
 ## Install
 

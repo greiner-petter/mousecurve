@@ -1,16 +1,14 @@
-//! What the kernel program reads, in its fixed-point units. engine/bpf/params.h mirrors these.
-use crate::accel::{AccelArgs, Curve, Profile};
+use crate::accel::{AccelArgs, Curve, Profile, Vec2};
 use crate::config::{MouseIdentity, MouseSettings};
 use bytemuck::{Pod, Zeroable};
 
-pub const TABLE_STEPS: usize = 64;
+const TABLE_STEPS: usize = 64;
 const TABLE_OCTAVES: usize = 13;
 const TABLE_FIRST_OCTAVE: i32 = -4;
-pub const TABLE_ENTRIES: usize = TABLE_OCTAVES * TABLE_STEPS + 1;
+const TABLE_ENTRIES: usize = TABLE_OCTAVES * TABLE_STEPS + 1;
 
-pub const NORM_STEPS: usize = 256;
-const FILTERS: usize = 3;
-const MAX_LOG: f64 = 4096.0;
+const NORM_STEPS: usize = 256;
+const MAX_HALVINGS_PER_MS: f64 = 4096.0;
 
 const Q16: f64 = 65_536.0;
 const Q24: f64 = 16_777_216.0;
@@ -20,10 +18,7 @@ const MAX_SCALE: f64 = 256.0;
 const MAX_WEIGHT: f64 = 64.0;
 const MAX_DPI_FACTOR: f64 = 16.0;
 const MAX_LIMIT_SPEED: f64 = 16_777_216.0;
-/// How long mice with an unknown polling rate leave between reports at least, as in params.h.
-const MIN_TIME_NS: u64 = 62_500;
 const NORMALIZED_DPI: f64 = 1000.0;
-pub const MAX_MICE: usize = 256;
 
 const MAX_LP_NORM: f64 = 16.0;
 const INPUT_TREND_HALFLIFE: f64 = 1.25;
@@ -31,34 +26,41 @@ const OUTPUT_TREND_HALFLIFE: f64 = 0.7;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
+pub struct AverageSpeed {
+    pub total_halvings_per_ms_q24: i64,
+    pub trend_halvings_per_ms_q24: i64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable)]
 pub struct Filter {
-    pub log_q24: [i64; 4],
+    pub window: AverageSpeed,
+    pub cutoff: AverageSpeed,
     pub enabled: u32,
     pub reserved: u32,
 }
 
-/// The curve every mouse shares. All zeros is off.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Pod, Zeroable)]
 pub struct Params {
-    pub cos_q30: i64,
-    pub sin_q30: i64,
-    pub tan_snap_q30: i64,
+    pub rotation_cos_q30: i64,
+    pub rotation_sin_q30: i64,
+    pub snap_tan_q30: i64,
     pub speed_min_q16: u64,
     pub speed_max_q16: u64,
-    pub domain_x_q16: i64,
-    pub domain_y_q16: i64,
-    pub range_x_q16: i64,
-    pub range_y_q16: i64,
-    pub out_x_pos_q16: i64,
-    pub out_x_neg_q16: i64,
-    pub out_y_pos_q16: i64,
-    pub out_y_neg_q16: i64,
-    pub filters: [Filter; FILTERS],
+    pub domain_weights_q16: [i64; 2],
+    pub range_weights_q16: [i64; 2],
+    pub right_q16: i64,
+    pub left_q16: i64,
+    pub down_q16: i64,
+    pub up_q16: i64,
+    pub speed_filter: Filter,
+    pub sensitivity_filter: Filter,
+    pub motion_filter: Filter,
     pub active: u32,
     pub whole: u32,
-    pub table: [[u32; TABLE_ENTRIES]; 2],
-    pub norm: [u32; NORM_STEPS + 1],
+    pub sensitivity_tables_q16: [[u32; TABLE_ENTRIES]; 2],
+    pub norm_factors_q16: [u32; NORM_STEPS + 1],
     pub reserved: u32,
 }
 
@@ -72,13 +74,11 @@ pub struct MouseId {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 pub struct MouseParams {
-    pub dpi_q16: u64,
-    pub time_min_ns: u64,
+    pub dpi_factor_q16: u64,
+    pub report_interval_ns: u64,
     pub enabled: u32,
     pub reserved: u32,
 }
-
-/// The last report of any mouse.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct Stats {
@@ -96,13 +96,13 @@ fn q16(value: f64, limit: f64) -> i64 {
     (value.clamp(-limit, limit) * Q16).round() as i64
 }
 
-pub fn table_speeds() -> impl Iterator<Item = f64> {
+fn table_speeds() -> impl Iterator<Item = f64> {
     (0..TABLE_ENTRIES).map(|k| {
         2f64.powi(TABLE_FIRST_OCTAVE + (k / TABLE_STEPS) as i32) * (1.0 + (k % TABLE_STEPS) as f64 / TABLE_STEPS as f64)
     })
 }
 
-fn table(args: &AccelArgs) -> [u32; TABLE_ENTRIES] {
+fn sensitivity_table(args: &AccelArgs) -> [u32; TABLE_ENTRIES] {
     let curve = Curve::new(args);
     let mut table = [0; TABLE_ENTRIES];
     for (entry, speed) in table.iter_mut().zip(table_speeds()) {
@@ -110,71 +110,65 @@ fn table(args: &AccelArgs) -> [u32; TABLE_ENTRIES] {
     }
     table
 }
-
-/// max(x, y)·f(min/max) is the Lp norm, with f(t) = (1 + t^p)^(1/p).
-fn norm(lp_norm: f64) -> [u32; NORM_STEPS + 1] {
-    let max = lp_norm <= 0.0 || lp_norm >= MAX_LP_NORM;
-    let mut table = [0; NORM_STEPS + 1];
-    for (step, entry) in table.iter_mut().enumerate() {
-        let t = step as f64 / NORM_STEPS as f64;
-        let factor = if max { 1.0 } else { (1.0 + t.powf(lp_norm)).powf(lp_norm.recip()) };
+fn norm_factors(lp_norm: f64) -> [u32; NORM_STEPS + 1] {
+    let only_larger_axis = lp_norm <= 0.0 || lp_norm >= MAX_LP_NORM;
+    let mut factors = [0; NORM_STEPS + 1];
+    for (step, entry) in factors.iter_mut().enumerate() {
+        let ratio = step as f64 / NORM_STEPS as f64;
+        let factor = if only_larger_axis { 1.0 } else { (1.0 + ratio.powf(lp_norm)).powf(lp_norm.recip()) };
         *entry = q16(factor, MAX_SCALE) as u32;
     }
-    table
+    factors
 }
 
-fn coefficients(halflife: f64) -> (f64, f64) {
-    let window = 0.5f64.powf(halflife.recip());
-    (window, 1.0 - (1.0 - window).sqrt())
+fn halvings_per_ms(halflife: f64) -> (f64, f64) {
+    let window = halflife.recip();
+    let kept_per_ms = 0.5f64.powf(window);
+    (window, -(1.0 - (1.0 - kept_per_ms).sqrt()).log2())
 }
 
 fn filter(halflife: f64, trend_halflife: Option<f64>) -> Filter {
     if halflife <= 0.0 {
         return Filter::default();
     }
-    let (window, cutoff) = coefficients(halflife);
-    // A trend coefficient of 1 keeps the trend at 0.
-    let (window_trend, cutoff_trend) = trend_halflife.map_or((1.0, 1.0), coefficients);
-    let log = |coefficient: f64| (-coefficient.log2()).clamp(0.0, MAX_LOG);
-    Filter {
-        log_q24: [window, cutoff, window_trend, cutoff_trend].map(|c| (log(c) * Q24).round() as i64),
-        enabled: 1,
-        reserved: 0,
-    }
+    let average = |total: f64, trend: f64| {
+        let q24 = |halvings: f64| (halvings.clamp(0.0, MAX_HALVINGS_PER_MS) * Q24).round() as i64;
+        AverageSpeed { total_halvings_per_ms_q24: q24(total), trend_halvings_per_ms_q24: q24(trend) }
+    };
+    let (window, cutoff) = halvings_per_ms(halflife);
+    let (window_trend, cutoff_trend) = trend_halflife.map_or((0.0, 0.0), halvings_per_ms);
+    Filter { window: average(window, window_trend), cutoff: average(cutoff, cutoff_trend), enabled: 1, reserved: 0 }
 }
 
 impl Params {
     pub fn new(profile: &Profile, active: bool) -> Self {
         let rotation = profile.rotation_degrees.to_radians();
-        let limited = profile.speed_max > 0.0 && profile.speed_min <= profile.speed_max;
+        let snap = profile.snap_degrees.clamp(0.0, 45.0).to_radians();
+        let q30 = |value: f64| (value * Q30).round() as i64;
         let speed = |value: f64| q16(value, MAX_LIMIT_SPEED) as u64;
-        let (speed_min_q16, speed_max_q16) =
-            if limited { (speed(profile.speed_min), speed(profile.speed_max)) } else { (0, u64::MAX) };
-        let scale = profile.sensitivity;
-        let out = |value: f64| q16(value, MAX_SCALE);
+        let limited = profile.speed_max > 0.0 && profile.speed_min <= profile.speed_max;
+        let weights = |weights: Vec2| weights.to_array().map(|weight| q16(weight, MAX_WEIGHT));
+        let horizontal = profile.sensitivity;
+        let vertical = profile.sensitivity * profile.yx_ratio;
         Self {
-            cos_q30: (rotation.cos() * Q30).round() as i64,
-            sin_q30: (rotation.sin() * Q30).round() as i64,
-            tan_snap_q30: (profile.snap_degrees.clamp(0.0, 45.0).to_radians().tan() * Q30).round() as i64,
-            speed_min_q16,
-            speed_max_q16,
-            domain_x_q16: q16(profile.domain_weights.x, MAX_WEIGHT),
-            domain_y_q16: q16(profile.domain_weights.y, MAX_WEIGHT),
-            range_x_q16: q16(profile.range_weights.x, MAX_WEIGHT),
-            range_y_q16: q16(profile.range_weights.y, MAX_WEIGHT),
-            out_x_pos_q16: out(scale),
-            out_x_neg_q16: out(scale * profile.lr_ratio),
-            out_y_pos_q16: out(scale * profile.yx_ratio),
-            out_y_neg_q16: out(scale * profile.yx_ratio * profile.ud_ratio),
-            filters: [
-                filter(profile.speed.input_smooth_halflife, Some(INPUT_TREND_HALFLIFE)),
-                filter(profile.speed.scale_smooth_halflife, None),
-                filter(profile.speed.output_smooth_halflife, Some(OUTPUT_TREND_HALFLIFE)),
-            ],
+            rotation_cos_q30: q30(rotation.cos()),
+            rotation_sin_q30: q30(rotation.sin()),
+            snap_tan_q30: q30(snap.tan()),
+            speed_min_q16: if limited { speed(profile.speed_min) } else { 0 },
+            speed_max_q16: if limited { speed(profile.speed_max) } else { u64::MAX },
+            domain_weights_q16: weights(profile.domain_weights),
+            range_weights_q16: weights(profile.range_weights),
+            right_q16: q16(horizontal, MAX_SCALE),
+            left_q16: q16(horizontal * profile.lr_ratio, MAX_SCALE),
+            down_q16: q16(vertical, MAX_SCALE),
+            up_q16: q16(vertical * profile.ud_ratio, MAX_SCALE),
+            speed_filter: filter(profile.speed.input_smooth_halflife, Some(INPUT_TREND_HALFLIFE)),
+            sensitivity_filter: filter(profile.speed.scale_smooth_halflife, None),
+            motion_filter: filter(profile.speed.output_smooth_halflife, Some(OUTPUT_TREND_HALFLIFE)),
             active: u32::from(active),
             whole: u32::from(profile.speed.whole),
-            table: [table(&profile.accel_x), table(&profile.accel_y)],
-            norm: norm(profile.speed.lp_norm),
+            sensitivity_tables_q16: [sensitivity_table(&profile.accel_x), sensitivity_table(&profile.accel_y)],
+            norm_factors_q16: norm_factors(profile.speed.lp_norm),
             reserved: 0,
         }
     }
@@ -190,8 +184,8 @@ impl From<&MouseSettings> for MouseParams {
     fn from(mouse: &MouseSettings) -> Self {
         let dpi_factor = if mouse.dpi > 0 { NORMALIZED_DPI / f64::from(mouse.dpi) } else { 1.0 };
         Self {
-            dpi_q16: q16(dpi_factor, MAX_DPI_FACTOR) as u64,
-            time_min_ns: NS_PER_SECOND.checked_div(u64::from(mouse.polling_rate)).unwrap_or(MIN_TIME_NS),
+            dpi_factor_q16: q16(dpi_factor, MAX_DPI_FACTOR) as u64,
+            report_interval_ns: NS_PER_SECOND.checked_div(u64::from(mouse.polling_rate)).unwrap_or(0),
             enabled: u32::from(mouse.enabled),
             reserved: 0,
         }

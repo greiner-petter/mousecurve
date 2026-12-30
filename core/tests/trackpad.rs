@@ -2,7 +2,7 @@ use mousecurve_core::engine::is_trackpad;
 use std::fs;
 use std::path::Path;
 
-/// Bits that the kernel's drivers set, as sysfs writes them: BTN_TOOL_FINGER is bit 5 of the sixth word from the end.
+// BTN_TOOL_FINGER is bit 5 of the sixth word from the end.
 const TOUCH_KEYS: &str = "e520 10000 0 0 0 0\n";
 const MOUSE_KEYS: &str = "1f0000 0 0 0 0\n";
 

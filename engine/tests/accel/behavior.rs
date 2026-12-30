@@ -96,8 +96,8 @@ fn measured_time_is_clamped() {
 
 #[test]
 fn motion_beyond_the_field_moves_with_the_next_report() {
-    let mut kernel = Kernel::new(&Profile { sensitivity: 2.0, ..Profile::default() }, &MouseSettings::default());
-    kernel.limit = 127;
+    let profile = Profile { sensitivity: 2.0, ..Profile::default() };
+    let mut kernel = Kernel::with_field_size(&profile, &MouseSettings::default(), 8);
     let mut step = |x, elapsed_ms| kernel.process(IVec2::new(x, 0), elapsed_ms).0.x;
     assert_eq!([step(100, 1.0), step(10, 1.0), step(10, 1.0)], [127, 93, 20]);
     assert_eq!([step(-100, 1.0), step(-10, 1.0)], [-127, -93]);
@@ -109,4 +109,18 @@ fn slow_motion_adds_up_across_pauses() {
     let mut kernel = Kernel::new(&Profile { sensitivity: 0.5, ..Profile::default() }, &MouseSettings::default());
     let moved: i32 = (0..10).map(|_| kernel.process(IVec2::new(1, 0), 500.0).0.x).sum();
     assert_eq!(moved, 5);
+}
+
+#[test]
+fn fields_that_share_a_byte_stay_apart() {
+    let profile = Profile { sensitivity: 2.0, ..Profile::default() };
+    let mut kernel = Kernel::with_field_size(&profile, &MouseSettings::default(), 12);
+    assert_eq!(kernel.process(IVec2::new(-300, 45), 1.0).0, IVec2::new(-600, 90));
+}
+
+#[test]
+fn an_absurd_polling_rate_does_not_overflow_the_speed() {
+    let mouse = MouseSettings { polling_rate: u32::MAX, ..MouseSettings::default() };
+    let (moved, speed) = Kernel::new(&Profile::default(), &mouse).process(IVec2::new(1000, 0), 0.0);
+    assert_eq!((moved, speed), (IVec2::new(1000, 0), 16_000.0));
 }

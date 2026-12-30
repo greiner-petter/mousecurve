@@ -18,8 +18,6 @@ clap.workspace = true
 libbpf-rs.workspace = true
 hidreport.workspace = true
 nix = { workspace = true, features = ["user"] }
-log.workspace = true
-env_logger.workspace = true
 
 [dev-dependencies]
 glam.workspace = true

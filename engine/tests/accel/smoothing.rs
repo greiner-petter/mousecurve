@@ -43,7 +43,6 @@ impl Filter {
     fn new(halflife: f64, trend_halflife: Option<f64>) -> Self {
         Filter((halflife > 0.0).then(|| {
             let (window, cutoff) = coefficients(halflife);
-            // A trend coefficient of 1 keeps the trend at 0.
             let (window_trend, cutoff_trend) = trend_halflife.map_or((1.0, 1.0), coefficients);
             [Average::new(window, window_trend), Average::new(cutoff, cutoff_trend)]
         }))

@@ -1,4 +1,3 @@
-//! Raw Accel's math in floating point, to compare the kernel program's integers with.
 use crate::smoothing::Smoothing;
 use glam::IVec2;
 use mousecurve_core::accel::{Curve, Profile, Vec2};
