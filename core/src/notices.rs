@@ -48,7 +48,7 @@ impl Condition {
             // Whoever switched it just now knows why; on a later connection they may have forgotten.
             Condition::Disabled if connected => "Mouse disabled in mousecurve".to_owned(),
             Condition::Disabled => "Acceleration disabled".to_owned(),
-            Condition::Failed(problem) => format!("Acceleration failed: {problem}"),
+            Condition::Failed(_) => "Failed, see mousecurvectl status".to_owned(),
         }
     }
 }
@@ -72,7 +72,9 @@ impl Notices {
         if status.state == State::NoAccess {
             return Ok(());
         }
-        let first = self.mice.is_none();
+        let problem = status.summary.clone();
+        let solved = self.problem.is_some() && problem.is_none();
+        let quiet = self.mice.is_none() || solved;
         let seen = self.mice.get_or_insert_default();
         seen.retain(|device, _| status.mice.iter().any(|entry| entry.mouse.device == *device));
         let mut changed = Vec::new();
@@ -81,8 +83,9 @@ impl Notices {
             let worth_showing = match now {
                 // Without HID-BPF every mouse fails, all for that one reason.
                 Condition::Failed(_) => status.state != State::Unsupported,
-                _ if status.active.is_none() => continue,
-                _ => !first,
+                // A problem also turns acceleration off, which would only distract from it.
+                _ if problem.is_some() || status.active.is_none() => continue,
+                _ => !quiet,
             };
             if !worth_showing {
                 seen.insert(device.clone(), now);
@@ -92,22 +95,20 @@ impl Notices {
         }
 
         let general = |body: &str| Notice { title: "mousecurve".to_owned(), body: body.to_owned() };
-        let problem = match status.state {
-            State::Problem | State::Unsupported => status.problem.clone(),
-            _ => None,
-        };
         if let Some(body) = &problem
             && self.problem != problem
         {
             show(&general(body))?;
         }
-        self.problem = problem;
-        if let Some(active) = status.active {
-            if self.active.is_some_and(|before| before != active) {
+        if problem.is_none()
+            && let Some(active) = status.active
+        {
+            if solved || self.active.is_some_and(|before| before != active) {
                 show(&general(if active { "Acceleration on" } else { "Acceleration off" }))?;
             }
             self.active = Some(active);
         }
+        self.problem = problem;
         for (entry, now) in changed {
             let body = now.text(!seen.contains_key(&entry.mouse.device), status.active.unwrap_or_default());
             show(&Notice { title: entry.mouse.identity.name.clone(), body })?;

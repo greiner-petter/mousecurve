@@ -66,7 +66,7 @@ fn mice_that_were_there_at_login_are_quiet_unless_they_fail() {
     let mut notices = Notices::default();
     let login = status(vec![mouse(1, None), mouse(2, Some("why"))]);
     assert!(notices.show_new(&login, |_| bail!("no desktop yet")).is_err());
-    assert_eq!(shown(&mut notices, &login), ["Mouse: Acceleration failed: why"]);
+    assert_eq!(shown(&mut notices, &login), ["Mouse: Failed, see mousecurvectl status"]);
 }
 
 #[test]
@@ -105,10 +105,10 @@ fn a_mouse_that_connects_without_acceleration_says_why() {
 fn a_failure_shows_again_when_it_changes_or_the_mouse_reconnects() {
     let mut notices = running();
     let failed = |connection, why| status(vec![mouse(connection, Some(why))]);
-    assert_eq!(shown(&mut notices, &failed(1, "why")), ["Mouse: Acceleration failed: why"]);
+    assert_eq!(shown(&mut notices, &failed(1, "why")), ["Mouse: Failed, see mousecurvectl status"]);
     assert!(shown(&mut notices, &failed(1, "why")).is_empty());
-    assert_eq!(shown(&mut notices, &failed(1, "other")), ["Mouse: Acceleration failed: other"]);
-    assert_eq!(shown(&mut notices, &failed(2, "other")), ["Mouse: Acceleration failed: other"]);
+    assert_eq!(shown(&mut notices, &failed(1, "other")), ["Mouse: Failed, see mousecurvectl status"]);
+    assert_eq!(shown(&mut notices, &failed(2, "other")), ["Mouse: Failed, see mousecurvectl status"]);
     assert_eq!(shown(&mut notices, &status(vec![mouse(2, None)])), [CONNECTED]);
 }
 
@@ -118,7 +118,7 @@ fn a_general_problem_is_one_notice_until_it_is_gone() {
     let works = || vec![mouse(1, None)];
     let failed = || vec![mouse(1, Some("why")), mouse(2, Some("why"))];
     for problem in [
-        Status::new(Err(anyhow!("bad file")), works(), applied(true), true),
+        Status::new(Err(anyhow!("bad file")), works(), applied(false), true),
         Status::new(config(), works(), Err(anyhow!("old engine")), true),
         Status::new(config(), failed(), Err(anyhow!("no maps")), false),
     ] {
@@ -126,9 +126,29 @@ fn a_general_problem_is_one_notice_until_it_is_gone() {
         shown(&mut notices, &status(works()));
         assert_eq!(shown(&mut notices, &problem).len(), 1);
         assert!(shown(&mut notices, &problem).is_empty());
-        shown(&mut notices, &status(works()));
+        assert_eq!(shown(&mut notices, &status(works())), ["mousecurve: Acceleration on"]);
         assert_eq!(shown(&mut notices, &problem).len(), 1);
     }
+}
+
+#[test]
+fn a_problem_is_told_in_a_few_words() {
+    let folder = tempfile::tempdir().unwrap();
+    fs::create_dir(folder.path().join("profiles")).unwrap();
+    fs::write(folder.path().join("profiles/Gaming.toml"), "[accel_x]\n").unwrap();
+    let broken = Status::new(Config::load(folder.path()), vec![mouse(1, None)], applied(false), true);
+    assert!(broken.problem.as_ref().unwrap().contains("unknown field `accel_x`"));
+    assert_eq!(shown(&mut Notices::default(), &broken), ["mousecurve: Mistake in Gaming.toml"]);
+}
+
+#[test]
+fn a_problem_hides_only_what_it_caused() {
+    let mut notices = Notices::default();
+    let mice = |failure| vec![mouse(1, None), mouse(2, failure)];
+    let broken = |failure| Status::new(Err(anyhow!("bad file")), mice(failure), applied(false), true);
+    assert_eq!(shown(&mut notices, &broken(None)).len(), 1);
+    assert_eq!(shown(&mut notices, &broken(Some("why"))), ["Mouse: Failed, see mousecurvectl status"]);
+    assert_eq!(shown(&mut notices, &status(mice(None))), ["mousecurve: Acceleration on"]);
 }
 
 #[test]
