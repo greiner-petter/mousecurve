@@ -37,8 +37,8 @@ struct params {
 	__s64 rotation_cos_q30;
 	__s64 rotation_sin_q30;
 	__s64 snap_tan_q30;
-	__u64 speed_min_q16;
-	__u64 speed_max_q16;
+	__u64 speed_min_q24;
+	__u64 speed_max_q24;
 	struct vector domain_weights_q16;
 	struct vector range_weights_q16;
 	__s64 right_q16;
@@ -61,7 +61,7 @@ struct mouse_id {
 };
 
 struct mouse {
-	__u64 dpi_factor_q16;
+	__s64 dpi_factor_q24;
 	__u64 report_interval_ns;
 	__u32 enabled;
 	__u32 reserved;

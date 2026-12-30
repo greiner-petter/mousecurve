@@ -9,12 +9,10 @@
 #define MOTION_LIMIT_Q16 (1LL << 31)
 #define SPEED_LIMIT_Q16 (1LL << 31)
 #define SENSITIVITY_LIMIT_Q16 (256LL << 16)
-#define SPEED_LIMIT_SCALE_Q16 (1LL << 31)
 
 struct axis_smoothers {
 	struct smoother speed;
 	struct smoother sensitivity;
-	struct smoother motion;
 };
 
 static __always_inline struct vector rotate(const struct params *p, struct vector v)
@@ -59,22 +57,22 @@ static __always_inline __s64 vertical_share_q16(struct vector v)
 			       : ONE_Q16 - share_of_right_angle_q16(horizontal, vertical);
 }
 
-static __always_inline struct vector limit_speed(const struct params *p, struct vector motion, __u64 speed)
+static __always_inline struct vector limit_speed(const struct params *p, struct vector motion, __u64 speed_q24)
 {
-	__u64 limited = speed;
+	__u64 limited_q24 = speed_q24;
 
-	if (limited < p->speed_min_q16)
-		limited = p->speed_min_q16;
-	if (limited > p->speed_max_q16)
-		limited = p->speed_max_q16;
-	if (limited == speed || !speed)
+	if (limited_q24 < p->speed_min_q24)
+		limited_q24 = p->speed_min_q24;
+	if (limited_q24 > p->speed_max_q24)
+		limited_q24 = p->speed_max_q24;
+	if (limited_q24 == speed_q24 || !speed_q24)
 		return motion;
-	return scale(motion, clamp((__s64)((limited << 16) / speed), 0, SPEED_LIMIT_SCALE_Q16));
+	return scale(motion, (limited_q24 << 16) / speed_q24);
 }
 
-static __always_inline __s64 axis_speed(__s64 motion, __u64 counts_to_speed_q16, __s64 weight_q16)
+static __always_inline __s64 axis_speed(__s64 motion, __s64 per_ms_q24, __s64 weight_q16)
 {
-	__s64 speed = clamp((magnitude(motion) * counts_to_speed_q16) >> 16, 0, SPEED_LIMIT_Q16);
+	__s64 speed = clamp((magnitude(motion) * per_ms_q24) >> 24, 0, SPEED_LIMIT_Q16);
 
 	return clamp((speed * weight_q16) >> 16, 0, SPEED_LIMIT_Q16);
 }
@@ -153,7 +151,7 @@ static __always_inline struct vector accelerate_whole(const struct params *p, st
 	__s64 sensitivity = smoothed_sensitivity(p, &p->tables[0], smoothers, combined_speed(p, speed.x, speed.y), weight,
 						 time_q16);
 
-	return smooth_length(p, &smoothers->motion, scale(motion, sensitivity), time_q16);
+	return scale(motion, sensitivity);
 }
 
 static __always_inline __s64 accelerate_axis(const struct params *p, const struct sensitivity_table *table,
@@ -161,39 +159,45 @@ static __always_inline __s64 accelerate_axis(const struct params *p, const struc
 					     __s64 weight_q16, __s64 time_q16)
 {
 	__s64 sensitivity = smoothed_sensitivity(p, table, smoothers, speed, weight_q16, time_q16);
-	__s64 scaled = clamp((motion * sensitivity) >> 16, -MOTION_LIMIT_Q16, MOTION_LIMIT_Q16);
 
-	return with_sign_of(smooth(&p->motion_filter, &smoothers->motion, magnitude(scaled), time_q16), scaled);
+	return clamp((motion * sensitivity) >> 16, -MOTION_LIMIT_Q16, MOTION_LIMIT_Q16);
 }
 
-static __always_inline __s64 scale_output(__s64 motion, __s64 positive_q16, __s64 negative_q16, __s64 dpi_factor_q16)
+static __always_inline __s64 to_normalized_dpi(__s64 motion, __s64 dpi_factor_q24)
 {
-	__s64 direction_q16 = motion < 0 ? negative_q16 : positive_q16;
+	return clamp((motion * dpi_factor_q24) >> 24, -MOTION_LIMIT_Q16, MOTION_LIMIT_Q16);
+}
 
+static __always_inline __s64 scale_output(__s64 motion, __s64 positive_q16, __s64 negative_q16)
+{
 	motion = clamp(motion, -MOTION_LIMIT_Q16, MOTION_LIMIT_Q16);
-	return (motion * ((direction_q16 * dpi_factor_q16) >> 16)) >> 16;
+	return (motion * (motion < 0 ? negative_q16 : positive_q16)) >> 16;
 }
 
 static __always_inline __u64 accelerate(const struct params *p, const struct mouse *mouse,
-					struct axis_smoothers smoothers[2], struct vector *motion, __u64 elapsed_ns)
+					struct axis_smoothers smoothers[2], struct smoother *motion_smoother,
+					struct vector *motion, __u64 elapsed_ns)
 {
 	if (elapsed_ns < mouse->report_interval_ns)
 		elapsed_ns = mouse->report_interval_ns;
 	elapsed_ns = clamp(elapsed_ns, SHORTEST_INTERVAL_NS, LONGEST_INTERVAL_NS);
 	__s64 time_q16 = (__s64)((elapsed_ns << 16) / NS_PER_MS);
-	__u64 counts_to_speed_q16 = mouse->dpi_factor_q16 * NS_PER_MS / elapsed_ns;
+	__s64 per_ms_q24 = (__s64)((NS_PER_MS << 24) / elapsed_ns);
 
-	struct vector v = rotate(p, *motion);
+	struct vector v = rotate(p, (struct vector){
+		.x = to_normalized_dpi(motion->x, mouse->dpi_factor_q24),
+		.y = to_normalized_dpi(motion->y, mouse->dpi_factor_q24),
+	});
 	__u64 length = length_of(v);
-	__u64 input_speed = (length * counts_to_speed_q16) >> 16;
+	__u64 input_speed_q24 = (length * per_ms_q24) >> 16;
 
 	v = snap_to_axis(p, v, length);
 	__s64 vertical_share = vertical_share_q16(v);
 
-	v = limit_speed(p, v, input_speed);
+	v = limit_speed(p, v, input_speed_q24);
 	struct vector speed = {
-		.x = axis_speed(v.x, counts_to_speed_q16, p->domain_weights_q16.x),
-		.y = axis_speed(v.y, counts_to_speed_q16, p->domain_weights_q16.y),
+		.x = axis_speed(v.x, per_ms_q24, p->domain_weights_q16.x),
+		.y = axis_speed(v.y, per_ms_q24, p->domain_weights_q16.y),
 	};
 
 	if (p->whole) {
@@ -202,8 +206,9 @@ static __always_inline __u64 accelerate(const struct params *p, const struct mou
 		v.x = accelerate_axis(p, &p->tables[0], &smoothers[0], v.x, speed.x, p->range_weights_q16.x, time_q16);
 		v.y = accelerate_axis(p, &p->tables[1], &smoothers[1], v.y, speed.y, p->range_weights_q16.y, time_q16);
 	}
+	v = smooth_length(p, motion_smoother, v, time_q16);
 
-	motion->x = scale_output(v.x, p->right_q16, p->left_q16, mouse->dpi_factor_q16);
-	motion->y = scale_output(v.y, p->down_q16, p->up_q16, mouse->dpi_factor_q16);
-	return input_speed;
+	motion->x = scale_output(v.x, p->right_q16, p->left_q16);
+	motion->y = scale_output(v.y, p->down_q16, p->up_q16);
+	return input_speed_q24 >> 8;
 }

@@ -1,6 +1,3 @@
-#[cfg(test)]
-mod tests;
-
 use crate::skel::types;
 use anyhow::{anyhow, bail};
 use hidreport::{Field, FieldAttributes, Report, ReportDescriptor, VariableField};

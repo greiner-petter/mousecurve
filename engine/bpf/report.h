@@ -18,6 +18,7 @@ struct layout {
 
 struct mouse_state {
 	struct axis_smoothers smoothers[2];
+	struct smoother motion_smoother;
 	struct vector leftover_q16;
 	__u64 last_report_ns;
 };
@@ -79,7 +80,7 @@ static __always_inline __u64 accelerate_report(const struct params *p, const str
 		return 0;
 
 	__u64 elapsed_ns = state->last_report_ns ? now_ns - state->last_report_ns : LONGEST_INTERVAL_NS;
-	__u64 speed = accelerate(p, mouse, state->smoothers, &motion, elapsed_ns);
+	__u64 speed = accelerate(p, mouse, state->smoothers, &state->motion_smoother, &motion, elapsed_ns);
 
 	state->last_report_ns = now_ns;
 	write_motion(report, &layout->x, motion.x, &state->leftover_q16.x, elapsed_ns);

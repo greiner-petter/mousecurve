@@ -10,7 +10,7 @@ type Save = Rc<dyn Fn()>;
 const DPI: Spec = Spec::new(
     "DPI",
     "Lets one curve feel the same on mice with different sensors; 0 if unknown.",
-    (0.0, 64_000.0),
+    (0.0, 100_000.0),
     100.0,
     0,
 );

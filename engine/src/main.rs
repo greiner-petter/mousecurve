@@ -1,14 +1,7 @@
-mod attach;
-mod layout;
-mod maps;
-mod session;
-mod skel {
-    include!(concat!(env!("OUT_DIR"), "/mousecurve.skel.rs"));
-}
-
 use anyhow::{Context, bail};
 use clap::Parser;
 use mousecurve_core::engine::HID_DEVICES;
+use mousecurve_engine::{attach, maps};
 use nix::unistd::Uid;
 use std::fs::{self, File};
 

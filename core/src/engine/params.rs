@@ -17,7 +17,7 @@ const NS_PER_SECOND: u64 = 1_000_000_000;
 const MAX_SCALE: f64 = 256.0;
 const MAX_WEIGHT: f64 = 64.0;
 const MAX_DPI_FACTOR: f64 = 16.0;
-const MAX_LIMIT_SPEED: f64 = 16_777_216.0;
+const MAX_LIMIT_SPEED: f64 = 65_536.0;
 const NORMALIZED_DPI: f64 = 1000.0;
 
 const MAX_LP_NORM: f64 = 16.0;
@@ -46,8 +46,8 @@ pub struct Params {
     pub rotation_cos_q30: i64,
     pub rotation_sin_q30: i64,
     pub snap_tan_q30: i64,
-    pub speed_min_q16: u64,
-    pub speed_max_q16: u64,
+    pub speed_min_q24: u64,
+    pub speed_max_q24: u64,
     pub domain_weights_q16: [i64; 2],
     pub range_weights_q16: [i64; 2],
     pub right_q16: i64,
@@ -74,7 +74,7 @@ pub struct MouseId {
 #[repr(C)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Pod, Zeroable)]
 pub struct MouseParams {
-    pub dpi_factor_q16: u64,
+    pub dpi_factor_q24: i64,
     pub report_interval_ns: u64,
     pub enabled: u32,
     pub reserved: u32,
@@ -145,7 +145,7 @@ impl Params {
         let rotation = profile.rotation_degrees.to_radians();
         let snap = profile.snap_degrees.clamp(0.0, 45.0).to_radians();
         let q30 = |value: f64| (value * Q30).round() as i64;
-        let speed = |value: f64| q16(value, MAX_LIMIT_SPEED) as u64;
+        let speed = |value: f64| (value.clamp(0.0, MAX_LIMIT_SPEED) * Q24).round() as u64;
         let limited = profile.speed_max > 0.0 && profile.speed_min <= profile.speed_max;
         let weights = |weights: Vec2| weights.to_array().map(|weight| q16(weight, MAX_WEIGHT));
         let horizontal = profile.sensitivity;
@@ -154,8 +154,8 @@ impl Params {
             rotation_cos_q30: q30(rotation.cos()),
             rotation_sin_q30: q30(rotation.sin()),
             snap_tan_q30: q30(snap.tan()),
-            speed_min_q16: if limited { speed(profile.speed_min) } else { 0 },
-            speed_max_q16: if limited { speed(profile.speed_max) } else { u64::MAX },
+            speed_min_q24: if limited { speed(profile.speed_min) } else { 0 },
+            speed_max_q24: if limited { speed(profile.speed_max) } else { u64::MAX },
             domain_weights_q16: weights(profile.domain_weights),
             range_weights_q16: weights(profile.range_weights),
             right_q16: q16(horizontal, MAX_SCALE),
@@ -184,7 +184,7 @@ impl From<&MouseSettings> for MouseParams {
     fn from(mouse: &MouseSettings) -> Self {
         let dpi_factor = if mouse.dpi > 0 { NORMALIZED_DPI / f64::from(mouse.dpi) } else { 1.0 };
         Self {
-            dpi_factor_q16: q16(dpi_factor, MAX_DPI_FACTOR) as u64,
+            dpi_factor_q24: (dpi_factor.min(MAX_DPI_FACTOR) * Q24).round() as i64,
             report_interval_ns: NS_PER_SECOND.checked_div(u64::from(mouse.polling_rate)).unwrap_or(0),
             enabled: u32::from(mouse.enabled),
             reserved: 0,

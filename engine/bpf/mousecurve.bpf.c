@@ -40,7 +40,7 @@ static struct mouse mouse_settings(void)
 {
 	struct mouse_id id = { .vendor = mouse_id.vendor, .product = mouse_id.product };
 	const struct mouse *found = bpf_map_lookup_elem(&mice, &id);
-	struct mouse defaults = { .dpi_factor_q16 = ONE_Q16, .enabled = 1 };
+	struct mouse defaults = { .dpi_factor_q24 = ONE_Q24, .enabled = 1 };
 
 	return found ? *found : defaults;
 }
