@@ -44,6 +44,7 @@ _arguments "${_arguments_options[@]}" : \
 ;;
 (apply)
 _arguments "${_arguments_options[@]}" : \
+'--notify[Also send a notification about whatever changed]' \
 '-h[Print help]' \
 '--help[Print help]' \
 && ret=0

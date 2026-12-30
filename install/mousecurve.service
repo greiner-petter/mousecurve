@@ -2,16 +2,18 @@
 Description=Apply your mousecurve curve
 Documentation=https://github.com/greiner-petter/mousecurve
 ConditionUser=!@system
+# At login this runs a second time once the desktop, which shows the notifications, is up.
+After=graphical-session.target
 # The path unit starts this on every save, and the engine when you connect a mouse or take over the computer.
 StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-ExecStart=mousecurvectl apply
+ExecStart=mousecurvectl apply --notify
 NoNewPrivileges=yes
 LockPersonality=yes
 RestrictRealtime=yes
 SystemCallArchitectures=native
 
 [Install]
-WantedBy=default.target
+WantedBy=default.target graphical-session.target

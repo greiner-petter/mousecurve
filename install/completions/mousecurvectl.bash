@@ -115,7 +115,7 @@ _mousecurvectl() {
             return 0
             ;;
         mousecurvectl__subcmd__apply)
-            opts="-h --help"
+            opts="-h --notify --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0

@@ -1,3 +1,4 @@
+use crate::notify;
 use anyhow::Context;
 use mousecurve_core::config::{self, Config, Source};
 use mousecurve_core::engine;
@@ -27,8 +28,12 @@ fn change<T>(edit: impl FnOnce(&mut Config) -> anyhow::Result<T>) -> anyhow::Res
     Ok(result)
 }
 
-pub fn apply() -> anyhow::Result<()> {
-    match send(&load()?)? {
+pub fn apply(notify: bool) -> anyhow::Result<()> {
+    let applied = load().and_then(|config| send(&config));
+    if notify && let Err(error) = notify::show_new() {
+        eprintln!("warning: no notification: {error:#}");
+    }
+    match applied? {
         0 => {}
         1 => println!("applied to 1 mouse"),
         mice => println!("applied to {mice} mice"),

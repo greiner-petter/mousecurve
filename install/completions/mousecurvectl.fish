@@ -45,6 +45,7 @@ complete -c mousecurvectl -n "__fish_mousecurvectl_using_subcommand watch" -l fo
 json\t''
 waybar\t''"
 complete -c mousecurvectl -n "__fish_mousecurvectl_using_subcommand watch" -s h -l help -d 'Print help'
+complete -c mousecurvectl -n "__fish_mousecurvectl_using_subcommand apply" -l notify -d 'Also send a notification about whatever changed'
 complete -c mousecurvectl -n "__fish_mousecurvectl_using_subcommand apply" -s h -l help -d 'Print help'
 complete -c mousecurvectl -n "__fish_mousecurvectl_using_subcommand on" -s h -l help -d 'Print help'
 complete -c mousecurvectl -n "__fish_mousecurvectl_using_subcommand off" -s h -l help -d 'Print help'

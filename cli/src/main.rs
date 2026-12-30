@@ -1,3 +1,4 @@
+mod notify;
 mod settings;
 mod speed;
 mod status;
@@ -29,7 +30,10 @@ enum Command {
         format: status::Format,
     },
     #[command(about = "Apply the settings file to every mouse; runs at login")]
-    Apply,
+    Apply {
+        #[arg(long, help = "Also send a notification about whatever changed")]
+        notify: bool,
+    },
     #[command(about = "Turn acceleration on")]
     On,
     #[command(about = "Turn acceleration off; mice keep moving, without the curve")]
@@ -57,7 +61,7 @@ fn main() -> anyhow::Result<()> {
     match Arguments::parse().command {
         Command::Status { json } => status::print(json),
         Command::Watch { format } => status::watch(format),
-        Command::Apply => settings::apply(),
+        Command::Apply { notify } => settings::apply(notify),
         Command::On => settings::set_active(|_| true),
         Command::Off => settings::set_active(|_| false),
         Command::Toggle => settings::set_active(|active| !active),
