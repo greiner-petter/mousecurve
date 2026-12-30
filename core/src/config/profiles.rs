@@ -63,6 +63,17 @@ impl Profiles {
         name
     }
 
+    /// Takes the place of a profile by that name only if nothing is lost.
+    pub(super) fn import(&mut self, name: &str, profile: Profile) -> String {
+        match self.all.get_mut(name) {
+            Some(own) if *own == profile || *own == Profile::default() => {
+                *own = profile;
+                name.to_owned()
+            }
+            _ => self.add(name, profile),
+        }
+    }
+
     pub fn rename(&mut self, from: &str, to: &str) -> anyhow::Result<()> {
         ensure!(from == to || !self.all.contains_key(to), "there is already a profile \"{to}\"");
         let profile = self.all.remove(from).with_context(|| format!("there is no profile \"{from}\""))?;

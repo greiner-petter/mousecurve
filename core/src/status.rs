@@ -26,7 +26,7 @@ impl fmt::Display for State {
 pub enum MouseState {
     Accelerated,
     PassedThrough,
-    SwitchedOff,
+    Disabled,
     Failed,
 }
 
@@ -97,7 +97,7 @@ impl Status {
                 let enabled = !applied.disabled.contains(&MouseId::from(&mouse.identity));
                 let state = match (mouse.works(), enabled, applied.active) {
                     (false, ..) => MouseState::Failed,
-                    (true, false, _) => MouseState::SwitchedOff,
+                    (true, false, _) => MouseState::Disabled,
                     (true, true, false) => MouseState::PassedThrough,
                     (true, true, true) => MouseState::Accelerated,
                 };

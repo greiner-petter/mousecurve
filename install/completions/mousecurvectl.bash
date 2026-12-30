@@ -19,20 +19,20 @@ _mousecurvectl() {
             mousecurvectl,apply)
                 cmd="mousecurvectl__subcmd__apply"
                 ;;
-            mousecurvectl,check)
-                cmd="mousecurvectl__subcmd__check"
-                ;;
             mousecurvectl,completions)
                 cmd="mousecurvectl__subcmd__completions"
+                ;;
+            mousecurvectl,disable)
+                cmd="mousecurvectl__subcmd__disable"
+                ;;
+            mousecurvectl,enable)
+                cmd="mousecurvectl__subcmd__enable"
                 ;;
             mousecurvectl,help)
                 cmd="mousecurvectl__subcmd__help"
                 ;;
-            mousecurvectl,import-rawaccel)
-                cmd="mousecurvectl__subcmd__import__subcmd__rawaccel"
-                ;;
-            mousecurvectl,import-yeetmouse)
-                cmd="mousecurvectl__subcmd__import__subcmd__yeetmouse"
+            mousecurvectl,import)
+                cmd="mousecurvectl__subcmd__import"
                 ;;
             mousecurvectl,off)
                 cmd="mousecurvectl__subcmd__off"
@@ -42,9 +42,6 @@ _mousecurvectl() {
                 ;;
             mousecurvectl,profile)
                 cmd="mousecurvectl__subcmd__profile"
-                ;;
-            mousecurvectl,speed)
-                cmd="mousecurvectl__subcmd__speed"
                 ;;
             mousecurvectl,status)
                 cmd="mousecurvectl__subcmd__status"
@@ -58,20 +55,20 @@ _mousecurvectl() {
             mousecurvectl__subcmd__help,apply)
                 cmd="mousecurvectl__subcmd__help__subcmd__apply"
                 ;;
-            mousecurvectl__subcmd__help,check)
-                cmd="mousecurvectl__subcmd__help__subcmd__check"
-                ;;
             mousecurvectl__subcmd__help,completions)
                 cmd="mousecurvectl__subcmd__help__subcmd__completions"
+                ;;
+            mousecurvectl__subcmd__help,disable)
+                cmd="mousecurvectl__subcmd__help__subcmd__disable"
+                ;;
+            mousecurvectl__subcmd__help,enable)
+                cmd="mousecurvectl__subcmd__help__subcmd__enable"
                 ;;
             mousecurvectl__subcmd__help,help)
                 cmd="mousecurvectl__subcmd__help__subcmd__help"
                 ;;
-            mousecurvectl__subcmd__help,import-rawaccel)
-                cmd="mousecurvectl__subcmd__help__subcmd__import__subcmd__rawaccel"
-                ;;
-            mousecurvectl__subcmd__help,import-yeetmouse)
-                cmd="mousecurvectl__subcmd__help__subcmd__import__subcmd__yeetmouse"
+            mousecurvectl__subcmd__help,import)
+                cmd="mousecurvectl__subcmd__help__subcmd__import"
                 ;;
             mousecurvectl__subcmd__help,off)
                 cmd="mousecurvectl__subcmd__help__subcmd__off"
@@ -81,9 +78,6 @@ _mousecurvectl() {
                 ;;
             mousecurvectl__subcmd__help,profile)
                 cmd="mousecurvectl__subcmd__help__subcmd__profile"
-                ;;
-            mousecurvectl__subcmd__help,speed)
-                cmd="mousecurvectl__subcmd__help__subcmd__speed"
                 ;;
             mousecurvectl__subcmd__help,status)
                 cmd="mousecurvectl__subcmd__help__subcmd__status"
@@ -101,7 +95,7 @@ _mousecurvectl() {
 
     case "${cmd}" in
         mousecurvectl)
-            opts="-h -V --help --version status watch apply on off toggle profile speed check import-rawaccel import-yeetmouse completions help"
+            opts="-h -V --help --version status watch apply on off toggle enable disable profile import completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 1 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -128,20 +122,6 @@ _mousecurvectl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
-        mousecurvectl__subcmd__check)
-            opts="-h --help"
-            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
-                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-                return 0
-            fi
-            case "${prev}" in
-                *)
-                    COMPREPLY=()
-                    ;;
-            esac
-            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-            return 0
-            ;;
         mousecurvectl__subcmd__completions)
             opts="-h --help bash elvish fish powershell zsh"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
@@ -156,8 +136,36 @@ _mousecurvectl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        mousecurvectl__subcmd__disable)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mousecurvectl__subcmd__enable)
+            opts="-h --help"
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         mousecurvectl__subcmd__help)
-            opts="status watch apply on off toggle profile speed check import-rawaccel import-yeetmouse completions help"
+            opts="status watch apply on off toggle enable disable profile import completions help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
                 return 0
@@ -171,20 +179,6 @@ _mousecurvectl() {
             return 0
             ;;
         mousecurvectl__subcmd__help__subcmd__apply)
-            opts=""
-            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
-                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-                return 0
-            fi
-            case "${prev}" in
-                *)
-                    COMPREPLY=()
-                    ;;
-            esac
-            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-            return 0
-            ;;
-        mousecurvectl__subcmd__help__subcmd__check)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -212,6 +206,34 @@ _mousecurvectl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
+        mousecurvectl__subcmd__help__subcmd__disable)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
+        mousecurvectl__subcmd__help__subcmd__enable)
+            opts=""
+            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
+                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+                return 0
+            fi
+            case "${prev}" in
+                *)
+                    COMPREPLY=()
+                    ;;
+            esac
+            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
+            return 0
+            ;;
         mousecurvectl__subcmd__help__subcmd__help)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
@@ -226,21 +248,7 @@ _mousecurvectl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
-        mousecurvectl__subcmd__help__subcmd__import__subcmd__rawaccel)
-            opts=""
-            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
-                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-                return 0
-            fi
-            case "${prev}" in
-                *)
-                    COMPREPLY=()
-                    ;;
-            esac
-            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-            return 0
-            ;;
-        mousecurvectl__subcmd__help__subcmd__import__subcmd__yeetmouse)
+        mousecurvectl__subcmd__help__subcmd__import)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -296,20 +304,6 @@ _mousecurvectl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
-        mousecurvectl__subcmd__help__subcmd__speed)
-            opts=""
-            if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
-                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-                return 0
-            fi
-            case "${prev}" in
-                *)
-                    COMPREPLY=()
-                    ;;
-            esac
-            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-            return 0
-            ;;
         mousecurvectl__subcmd__help__subcmd__status)
             opts=""
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 3 ]] ; then
@@ -352,21 +346,7 @@ _mousecurvectl() {
             COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
             return 0
             ;;
-        mousecurvectl__subcmd__import__subcmd__rawaccel)
-            opts="-h --help"
-            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
-                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-                return 0
-            fi
-            case "${prev}" in
-                *)
-                    COMPREPLY=()
-                    ;;
-            esac
-            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-            return 0
-            ;;
-        mousecurvectl__subcmd__import__subcmd__yeetmouse)
+        mousecurvectl__subcmd__import)
             opts="-h --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
@@ -409,20 +389,6 @@ _mousecurvectl() {
             return 0
             ;;
         mousecurvectl__subcmd__profile)
-            opts="-h --help"
-            if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
-                COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-                return 0
-            fi
-            case "${prev}" in
-                *)
-                    COMPREPLY=()
-                    ;;
-            esac
-            COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )
-            return 0
-            ;;
-        mousecurvectl__subcmd__speed)
             opts="-h --help"
             if [[ ${cur} == -* || ${COMP_CWORD} -eq 2 ]] ; then
                 COMPREPLY=( $(compgen -W "${opts}" -- "${cur}") )

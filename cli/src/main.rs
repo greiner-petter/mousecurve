@@ -1,11 +1,9 @@
 mod notify;
 mod settings;
-mod speed;
 mod status;
 
 use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
-use mousecurve_core::config::Source;
 use nix::sys::signal::{SigHandler, Signal, signal};
 use std::io;
 use std::path::PathBuf;
@@ -40,17 +38,21 @@ enum Command {
     Off,
     #[command(about = "Turn acceleration on if it is off, and off if it is on")]
     Toggle,
+    #[command(about = "Accelerate a mouse that was disabled")]
+    Enable {
+        #[arg(help = "The mouse's ID, as status shows it")]
+        id: String,
+    },
+    #[command(about = "Leave one mouse without the curve")]
+    Disable {
+        #[arg(help = "The mouse's ID, as status shows it")]
+        id: String,
+    },
     #[command(about = "List the profiles, or switch every mouse to one")]
     Profile { name: Option<String> },
-    #[command(about = "Print the speed of accelerated mice in counts per millisecond while they move")]
-    Speed,
-    #[command(about = "Check a settings file, by default the one in use")]
-    Check { file: Option<PathBuf> },
-    #[command(about = "Add the profiles from a Raw Accel settings.json and use the first")]
-    ImportRawaccel { file: PathBuf },
-    #[command(about = "Add the curve from a YeetMouse yeetmouse.conf as a profile and use it")]
-    ImportYeetmouse { file: PathBuf },
-    #[command(about = "Print the completion script for a shell")]
+    #[command(about = "Add and use the profiles from a Raw Accel or YeetMouse settings file")]
+    Import { file: PathBuf },
+    #[command(about = "Print the completion script for a shell", hide = true)]
     Completions { shell: Shell },
 }
 
@@ -65,12 +67,11 @@ fn main() -> anyhow::Result<()> {
         Command::On => settings::set_active(|_| true),
         Command::Off => settings::set_active(|_| false),
         Command::Toggle => settings::set_active(|active| !active),
+        Command::Enable { id } => settings::set_mouse(&id, true),
+        Command::Disable { id } => settings::set_mouse(&id, false),
         Command::Profile { name: None } => settings::list_profiles(),
         Command::Profile { name: Some(name) } => settings::select_profile(&name),
-        Command::Speed => speed::print(),
-        Command::Check { file } => settings::check(file),
-        Command::ImportRawaccel { file } => settings::import(Source::RawAccel, &file),
-        Command::ImportYeetmouse { file } => settings::import(Source::YeetMouse, &file),
+        Command::Import { file } => settings::import(&file),
         Command::Completions { shell } => {
             clap_complete::generate(shell, &mut Arguments::command(), "mousecurvectl", &mut io::stdout());
             Ok(())

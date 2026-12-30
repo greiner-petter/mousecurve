@@ -575,7 +575,7 @@ impl Window {
             .load_contents_future()
             .await
             .map_err(anyhow::Error::from)
-            .and_then(|(bytes, _)| imported.import(source, std::str::from_utf8(&bytes)?));
+            .and_then(|(bytes, _)| imported.import(std::str::from_utf8(&bytes)?));
         let summary = match summary {
             Ok(summary) => summary,
             Err(error) => return self.report(&error.context("Could not import")),

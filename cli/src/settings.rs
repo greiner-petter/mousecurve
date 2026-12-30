@@ -1,9 +1,9 @@
 use crate::notify;
 use anyhow::Context;
-use mousecurve_core::config::{self, Config, Source};
+use mousecurve_core::config::{self, Config, MouseIdentity};
 use mousecurve_core::engine;
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 fn load() -> anyhow::Result<Config> {
     Config::load(&config::path()?)
@@ -50,6 +50,25 @@ pub fn set_active(active: impl FnOnce(bool) -> bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn find_mouse(config: &Config, id: &str) -> anyhow::Result<MouseIdentity> {
+    let connected = engine::mice().into_iter().map(|mouse| mouse.identity);
+    let known = config.mice.iter().map(|mouse| mouse.identity.clone());
+    connected
+        .chain(known)
+        .find(|identity| identity.id().eq_ignore_ascii_case(id))
+        .with_context(|| format!("there is no mouse \"{id}\"; `mousecurvectl status` shows the IDs"))
+}
+
+pub fn set_mouse(id: &str, enabled: bool) -> anyhow::Result<()> {
+    let name = change(|config| {
+        let identity = find_mouse(config, id)?;
+        config.mouse_mut(&identity).enabled = enabled;
+        Ok(identity.name)
+    })?;
+    println!("{} \"{name}\"", if enabled { "enabled" } else { "disabled" });
+    Ok(())
+}
+
 pub fn list_profiles() -> anyhow::Result<()> {
     let config = load()?;
     for (name, _) in config.profiles.iter() {
@@ -64,27 +83,14 @@ pub fn select_profile(name: &str) -> anyhow::Result<()> {
     Ok(())
 }
 
-pub fn import(source: Source, file: &Path) -> anyhow::Result<()> {
+pub fn import(file: &Path) -> anyhow::Result<()> {
     let text = fs::read_to_string(file).with_context(|| format!("reading {}", file.display()))?;
-    let summary = change(|config| config.import(source, &text))?;
+    let summary = change(|config| config.import(&text))?;
     for (index, name) in summary.profiles.iter().enumerate() {
         println!("{} \"{name}\"", if index == 0 { "now using" } else { "also imported" });
     }
     for setting in summary.left_out {
         eprintln!("warning: not imported: {setting}");
     }
-    Ok(())
-}
-
-pub fn check(file: Option<PathBuf>) -> anyhow::Result<()> {
-    let in_use = config::path()?;
-    if file.is_none() && !in_use.exists() {
-        println!("there is no settings file yet, so the defaults are in use");
-        return Ok(());
-    }
-    let path = file.unwrap_or(in_use);
-    let text = fs::read_to_string(&path).with_context(|| format!("reading {}", path.display()))?;
-    Config::parse(&text).with_context(|| format!("{} has a problem", path.display()))?;
-    println!("{} is fine", path.display());
     Ok(())
 }

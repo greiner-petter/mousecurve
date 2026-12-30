@@ -189,3 +189,12 @@ fn acceleration_is_on_unless_the_file_says_off() {
     assert!(!off.active);
     assert_eq!(Config::parse(&off.text().unwrap()).unwrap(), off);
 }
+
+#[test]
+fn an_unknown_file_is_not_imported() {
+    let mut config = Config::default();
+    for text in ["", "hello", "sensitivity = 1.2\n[curve]\ntype = \"classic\"", "{}"] {
+        assert!(config.import(text).is_err());
+    }
+    assert_eq!(config, Config::default());
+}

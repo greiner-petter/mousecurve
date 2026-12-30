@@ -88,12 +88,10 @@ Open **mousecurve** from your app menu. Changes apply as you make them, and the 
 | --- | --- |
 | `mousecurvectl status` | Show whether acceleration is on, the profile in use, which mice have it, and why a mouse does not work |
 | `mousecurvectl on`, `off`, `toggle` | Switch acceleration; mice keep moving either way |
+| `mousecurvectl enable <id>`, `disable <id>` | Switch one mouse, by the ID that `status` shows |
 | `mousecurvectl profile [name]` | List your profiles, or switch every mouse to one |
 | `mousecurvectl apply` | Apply the settings file to every mouse |
-| `mousecurvectl check [file]` | Check a settings file for mistakes |
-| `mousecurvectl import-rawaccel <file>` | Add the profiles from a Raw Accel `settings.json` and use the first |
-| `mousecurvectl import-yeetmouse <file>` | Add the curve from a YeetMouse `yeetmouse.conf` as a profile and use it |
-| `mousecurvectl speed` | Print your mouse's speed while it moves |
+| `mousecurvectl import <file>` | Add and use the profiles from a Raw Accel or YeetMouse settings file |
 | `mousecurvectl watch --format waybar` | Print the state whenever it changes, for status bars (`text`, `json` or `waybar`) |
 
 ## Settings
@@ -118,7 +116,7 @@ dpi = 1600
 
 The file can hold several profiles. One is in use for all mice, chosen at the top of the file, such as `profile = "Gaming"` for `[profiles.Gaming]`, or with `mousecurvectl profile Gaming`.
 
-A misspelled or unknown setting is an error that names the line, rather than being ignored. `mousecurvectl check` shows it, and so does the app.
+A misspelled or unknown setting is an error that names the line, rather than being ignored. `mousecurvectl status` shows it, and so does the app.
 
 ## How it works
 

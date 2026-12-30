@@ -67,6 +67,20 @@ _arguments "${_arguments_options[@]}" : \
 '--help[Print help]' \
 && ret=0
 ;;
+(enable)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help]' \
+'--help[Print help]' \
+':id -- The mouse'\''s ID, as status shows it:_default' \
+&& ret=0
+;;
+(disable)
+_arguments "${_arguments_options[@]}" : \
+'-h[Print help]' \
+'--help[Print help]' \
+':id -- The mouse'\''s ID, as status shows it:_default' \
+&& ret=0
+;;
 (profile)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help]' \
@@ -74,27 +88,7 @@ _arguments "${_arguments_options[@]}" : \
 '::name:_default' \
 && ret=0
 ;;
-(speed)
-_arguments "${_arguments_options[@]}" : \
-'-h[Print help]' \
-'--help[Print help]' \
-&& ret=0
-;;
-(check)
-_arguments "${_arguments_options[@]}" : \
-'-h[Print help]' \
-'--help[Print help]' \
-'::file:_files' \
-&& ret=0
-;;
-(import-rawaccel)
-_arguments "${_arguments_options[@]}" : \
-'-h[Print help]' \
-'--help[Print help]' \
-':file:_files' \
-&& ret=0
-;;
-(import-yeetmouse)
+(import)
 _arguments "${_arguments_options[@]}" : \
 '-h[Print help]' \
 '--help[Print help]' \
@@ -144,23 +138,19 @@ _arguments "${_arguments_options[@]}" : \
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
+(enable)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
+(disable)
+_arguments "${_arguments_options[@]}" : \
+&& ret=0
+;;
 (profile)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
-(speed)
-_arguments "${_arguments_options[@]}" : \
-&& ret=0
-;;
-(check)
-_arguments "${_arguments_options[@]}" : \
-&& ret=0
-;;
-(import-rawaccel)
-_arguments "${_arguments_options[@]}" : \
-&& ret=0
-;;
-(import-yeetmouse)
+(import)
 _arguments "${_arguments_options[@]}" : \
 && ret=0
 ;;
@@ -190,11 +180,10 @@ _mousecurvectl_commands() {
 'on:Turn acceleration on' \
 'off:Turn acceleration off; mice keep moving, without the curve' \
 'toggle:Turn acceleration on if it is off, and off if it is on' \
+'enable:Accelerate a mouse that was disabled' \
+'disable:Leave one mouse without the curve' \
 'profile:List the profiles, or switch every mouse to one' \
-'speed:Print the speed of accelerated mice in counts per millisecond while they move' \
-'check:Check a settings file, by default the one in use' \
-'import-rawaccel:Add the profiles from a Raw Accel settings.json and use the first' \
-'import-yeetmouse:Add the curve from a YeetMouse yeetmouse.conf as a profile and use it' \
+'import:Add and use the profiles from a Raw Accel or YeetMouse settings file' \
 'completions:Print the completion script for a shell' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
@@ -205,15 +194,20 @@ _mousecurvectl__subcmd__apply_commands() {
     local commands; commands=()
     _describe -t commands 'mousecurvectl apply commands' commands "$@"
 }
-(( $+functions[_mousecurvectl__subcmd__check_commands] )) ||
-_mousecurvectl__subcmd__check_commands() {
-    local commands; commands=()
-    _describe -t commands 'mousecurvectl check commands' commands "$@"
-}
 (( $+functions[_mousecurvectl__subcmd__completions_commands] )) ||
 _mousecurvectl__subcmd__completions_commands() {
     local commands; commands=()
     _describe -t commands 'mousecurvectl completions commands' commands "$@"
+}
+(( $+functions[_mousecurvectl__subcmd__disable_commands] )) ||
+_mousecurvectl__subcmd__disable_commands() {
+    local commands; commands=()
+    _describe -t commands 'mousecurvectl disable commands' commands "$@"
+}
+(( $+functions[_mousecurvectl__subcmd__enable_commands] )) ||
+_mousecurvectl__subcmd__enable_commands() {
+    local commands; commands=()
+    _describe -t commands 'mousecurvectl enable commands' commands "$@"
 }
 (( $+functions[_mousecurvectl__subcmd__help_commands] )) ||
 _mousecurvectl__subcmd__help_commands() {
@@ -224,11 +218,10 @@ _mousecurvectl__subcmd__help_commands() {
 'on:Turn acceleration on' \
 'off:Turn acceleration off; mice keep moving, without the curve' \
 'toggle:Turn acceleration on if it is off, and off if it is on' \
+'enable:Accelerate a mouse that was disabled' \
+'disable:Leave one mouse without the curve' \
 'profile:List the profiles, or switch every mouse to one' \
-'speed:Print the speed of accelerated mice in counts per millisecond while they move' \
-'check:Check a settings file, by default the one in use' \
-'import-rawaccel:Add the profiles from a Raw Accel settings.json and use the first' \
-'import-yeetmouse:Add the curve from a YeetMouse yeetmouse.conf as a profile and use it' \
+'import:Add and use the profiles from a Raw Accel or YeetMouse settings file' \
 'completions:Print the completion script for a shell' \
 'help:Print this message or the help of the given subcommand(s)' \
     )
@@ -239,30 +232,30 @@ _mousecurvectl__subcmd__help__subcmd__apply_commands() {
     local commands; commands=()
     _describe -t commands 'mousecurvectl help apply commands' commands "$@"
 }
-(( $+functions[_mousecurvectl__subcmd__help__subcmd__check_commands] )) ||
-_mousecurvectl__subcmd__help__subcmd__check_commands() {
-    local commands; commands=()
-    _describe -t commands 'mousecurvectl help check commands' commands "$@"
-}
 (( $+functions[_mousecurvectl__subcmd__help__subcmd__completions_commands] )) ||
 _mousecurvectl__subcmd__help__subcmd__completions_commands() {
     local commands; commands=()
     _describe -t commands 'mousecurvectl help completions commands' commands "$@"
+}
+(( $+functions[_mousecurvectl__subcmd__help__subcmd__disable_commands] )) ||
+_mousecurvectl__subcmd__help__subcmd__disable_commands() {
+    local commands; commands=()
+    _describe -t commands 'mousecurvectl help disable commands' commands "$@"
+}
+(( $+functions[_mousecurvectl__subcmd__help__subcmd__enable_commands] )) ||
+_mousecurvectl__subcmd__help__subcmd__enable_commands() {
+    local commands; commands=()
+    _describe -t commands 'mousecurvectl help enable commands' commands "$@"
 }
 (( $+functions[_mousecurvectl__subcmd__help__subcmd__help_commands] )) ||
 _mousecurvectl__subcmd__help__subcmd__help_commands() {
     local commands; commands=()
     _describe -t commands 'mousecurvectl help help commands' commands "$@"
 }
-(( $+functions[_mousecurvectl__subcmd__help__subcmd__import-rawaccel_commands] )) ||
-_mousecurvectl__subcmd__help__subcmd__import-rawaccel_commands() {
+(( $+functions[_mousecurvectl__subcmd__help__subcmd__import_commands] )) ||
+_mousecurvectl__subcmd__help__subcmd__import_commands() {
     local commands; commands=()
-    _describe -t commands 'mousecurvectl help import-rawaccel commands' commands "$@"
-}
-(( $+functions[_mousecurvectl__subcmd__help__subcmd__import-yeetmouse_commands] )) ||
-_mousecurvectl__subcmd__help__subcmd__import-yeetmouse_commands() {
-    local commands; commands=()
-    _describe -t commands 'mousecurvectl help import-yeetmouse commands' commands "$@"
+    _describe -t commands 'mousecurvectl help import commands' commands "$@"
 }
 (( $+functions[_mousecurvectl__subcmd__help__subcmd__off_commands] )) ||
 _mousecurvectl__subcmd__help__subcmd__off_commands() {
@@ -279,11 +272,6 @@ _mousecurvectl__subcmd__help__subcmd__profile_commands() {
     local commands; commands=()
     _describe -t commands 'mousecurvectl help profile commands' commands "$@"
 }
-(( $+functions[_mousecurvectl__subcmd__help__subcmd__speed_commands] )) ||
-_mousecurvectl__subcmd__help__subcmd__speed_commands() {
-    local commands; commands=()
-    _describe -t commands 'mousecurvectl help speed commands' commands "$@"
-}
 (( $+functions[_mousecurvectl__subcmd__help__subcmd__status_commands] )) ||
 _mousecurvectl__subcmd__help__subcmd__status_commands() {
     local commands; commands=()
@@ -299,15 +287,10 @@ _mousecurvectl__subcmd__help__subcmd__watch_commands() {
     local commands; commands=()
     _describe -t commands 'mousecurvectl help watch commands' commands "$@"
 }
-(( $+functions[_mousecurvectl__subcmd__import-rawaccel_commands] )) ||
-_mousecurvectl__subcmd__import-rawaccel_commands() {
+(( $+functions[_mousecurvectl__subcmd__import_commands] )) ||
+_mousecurvectl__subcmd__import_commands() {
     local commands; commands=()
-    _describe -t commands 'mousecurvectl import-rawaccel commands' commands "$@"
-}
-(( $+functions[_mousecurvectl__subcmd__import-yeetmouse_commands] )) ||
-_mousecurvectl__subcmd__import-yeetmouse_commands() {
-    local commands; commands=()
-    _describe -t commands 'mousecurvectl import-yeetmouse commands' commands "$@"
+    _describe -t commands 'mousecurvectl import commands' commands "$@"
 }
 (( $+functions[_mousecurvectl__subcmd__off_commands] )) ||
 _mousecurvectl__subcmd__off_commands() {
@@ -323,11 +306,6 @@ _mousecurvectl__subcmd__on_commands() {
 _mousecurvectl__subcmd__profile_commands() {
     local commands; commands=()
     _describe -t commands 'mousecurvectl profile commands' commands "$@"
-}
-(( $+functions[_mousecurvectl__subcmd__speed_commands] )) ||
-_mousecurvectl__subcmd__speed_commands() {
-    local commands; commands=()
-    _describe -t commands 'mousecurvectl speed commands' commands "$@"
 }
 (( $+functions[_mousecurvectl__subcmd__status_commands] )) ||
 _mousecurvectl__subcmd__status_commands() {

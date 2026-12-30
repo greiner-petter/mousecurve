@@ -1,6 +1,6 @@
 use mousecurve_core::accel::Profile;
 use mousecurve_core::accel::{Axis, Mode, sample_curve};
-use mousecurve_core::config::{Config, Source};
+use mousecurve_core::config::Config;
 use std::f64::consts::TAU;
 
 struct Imported {
@@ -11,7 +11,7 @@ struct Imported {
 
 fn import(text: &str) -> anyhow::Result<Imported> {
     let mut config = Config::default();
-    let summary = config.import(Source::YeetMouse, text)?;
+    let summary = config.import(text)?;
     Ok(Imported {
         name: config.profiles.name().to_owned(),
         left_out: summary.left_out,

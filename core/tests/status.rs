@@ -32,10 +32,10 @@ fn mice_show_what_the_engine_does_and_not_what_the_settings_say() {
     config.mouse_mut(&mice[0].identity).enabled = false;
     let status = Status::new(Ok(config.clone()), mice.clone(), applied(true, &[&mice[1]]), true);
     assert_eq!((status.state, status.active), (State::On, Some(true)));
-    assert_eq!(states(&status), [MouseState::Accelerated, MouseState::SwitchedOff]);
+    assert_eq!(states(&status), [MouseState::Accelerated, MouseState::Disabled]);
     let status = Status::new(Ok(config), mice.clone(), applied(false, &[&mice[1]]), true);
     assert_eq!((status.state, status.active), (State::Off, Some(false)));
-    assert_eq!(states(&status), [MouseState::PassedThrough, MouseState::SwitchedOff]);
+    assert_eq!(states(&status), [MouseState::PassedThrough, MouseState::Disabled]);
 }
 
 #[test]
@@ -45,7 +45,7 @@ fn without_an_answer_the_settings_tell() {
     config.mouse_mut(&mice[1].identity).enabled = false;
     let status = Status::new(Ok(config), mice, Err(NotAtSeat.into()), true);
     assert_eq!(status.active, None);
-    assert_eq!(states(&status), [MouseState::Accelerated, MouseState::SwitchedOff]);
+    assert_eq!(states(&status), [MouseState::Accelerated, MouseState::Disabled]);
 }
 
 #[test]

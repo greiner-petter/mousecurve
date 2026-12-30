@@ -35,7 +35,7 @@ pub fn path() -> anyhow::Result<PathBuf> {
 fn condition(entry: &MouseStatus) -> Condition {
     match (&entry.mouse.problem, entry.state) {
         (Some(problem), _) => Condition::Failed(problem.clone()),
-        (None, MouseState::SwitchedOff) => Condition::Disabled,
+        (None, MouseState::Disabled) => Condition::Disabled,
         (None, _) => Condition::Enabled,
     }
 }

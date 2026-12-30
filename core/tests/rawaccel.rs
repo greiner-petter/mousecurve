@@ -1,6 +1,6 @@
 use mousecurve_core::accel::Profile;
 use mousecurve_core::accel::{CapMode, Mode};
-use mousecurve_core::config::{Config, MouseSettings, Source};
+use mousecurve_core::config::{Config, MouseSettings};
 
 struct Imported {
     names: Vec<String>,
@@ -11,7 +11,7 @@ struct Imported {
 
 fn import(text: &str) -> anyhow::Result<Imported> {
     let mut config = Config::default();
-    let summary = config.import(Source::RawAccel, text)?;
+    let summary = config.import(text)?;
     Ok(Imported {
         names: summary.profiles,
         left_out: summary.left_out,
@@ -149,9 +149,25 @@ fn a_broken_first_profile_is_an_error() {
 fn an_import_keeps_the_profiles_that_were_there() {
     let mut config = Config::default();
     config.profiles.rename("Default", "default").unwrap();
-    let summary = config.import(Source::RawAccel, RAW_ACCEL_SETTINGS).unwrap();
+    config.profiles.current_mut().sensitivity = 3.0;
+    let summary = config.import(RAW_ACCEL_SETTINGS).unwrap();
     assert_eq!(summary.profiles, ["default 2"]);
     assert_eq!((config.profiles.name(), config.profiles.current().sensitivity), ("default 2", 1.2));
     config.profiles.select("default").unwrap();
-    assert_eq!(config.profiles.current(), &Profile::default());
+    assert_eq!(config.profiles.current().sensitivity, 3.0);
+}
+
+#[test]
+fn an_import_never_replaces_the_settings_of_a_mouse() {
+    let mut config = Config::default();
+    config.import(RAW_ACCEL_SETTINGS).unwrap();
+    let before = config.clone();
+    assert_eq!(config.import(RAW_ACCEL_SETTINGS).unwrap().left_out.len(), 1);
+    assert_eq!(config, before);
+
+    config.mice[0].dpi += 1;
+    let mice = config.mice.clone();
+    let left_out = config.import(RAW_ACCEL_SETTINGS).unwrap().left_out;
+    assert!(left_out[1].starts_with("the settings of "), "{left_out:?}");
+    assert_eq!(config.mice, mice);
 }

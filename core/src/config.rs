@@ -6,7 +6,7 @@ mod yeetmouse;
 
 use crate::accel::Profile;
 use crate::storage;
-use anyhow::Context;
+use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;
 use std::path::{Path, PathBuf};
@@ -136,19 +136,28 @@ impl Config {
         &mut self.mice[index]
     }
 
-    pub fn import(&mut self, source: Source, text: &str) -> anyhow::Result<ImportSummary> {
-        let imported = match source {
-            Source::RawAccel => rawaccel::import(text)?,
-            Source::YeetMouse => yeetmouse::import(text)?,
+    pub fn import(&mut self, text: &str) -> anyhow::Result<ImportSummary> {
+        let mut imported = if text.trim_start().starts_with('{') {
+            rawaccel::import(text)?
+        } else if text.lines().any(|line| line.trim_start().starts_with('[')) {
+            bail!("this looks like a file from mousecurve, which `import` does not read")
+        } else {
+            yeetmouse::import(text)?
         };
         let profiles: Vec<String> =
-            imported.profiles.into_iter().map(|(name, profile)| self.profiles.add(&name, profile)).collect();
+            imported.profiles.into_iter().map(|(name, profile)| self.profiles.import(&name, profile)).collect();
         if let Some(first) = profiles.first() {
             self.profiles.select(first)?;
         }
         for mouse in imported.mice {
-            if self.mouse(&mouse.identity).is_none() {
-                self.mice.push(mouse);
+            match self.mouse(&mouse.identity) {
+                None => self.mice.push(mouse),
+                Some(own) if *own != mouse => {
+                    imported
+                        .left_out
+                        .push(format!("the settings of {}, which already has its own", mouse.identity.name));
+                }
+                Some(_) => {}
             }
         }
         Ok(ImportSummary { profiles, left_out: imported.left_out })
