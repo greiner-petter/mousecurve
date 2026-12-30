@@ -1,7 +1,5 @@
-use crate::commands::status;
 use clap::ValueEnum;
 use mousecurve_core::status::Status;
-use std::io::{self, Write};
 use std::thread::sleep;
 use std::time::Duration;
 
@@ -14,6 +12,33 @@ pub enum Format {
     Waybar,
 }
 
+fn details(status: &Status) -> Vec<String> {
+    let mut lines = Vec::from_iter(status.problem.clone());
+    for entry in &status.mice {
+        let identity = &entry.mouse.identity;
+        let state = entry.state.to_string();
+        let mut line = format!("{}  {state:<16} {}", identity.id(), identity.name);
+        if let Some(problem) = &entry.mouse.problem {
+            line += &format!(": {problem}");
+        }
+        lines.push(line);
+    }
+    lines
+}
+
+pub fn print(json: bool) -> anyhow::Result<()> {
+    let status = Status::read();
+    if json {
+        println!("{}", serde_json::to_string(&status)?);
+        return Ok(());
+    }
+    println!("acceleration: {}", status.state);
+    for line in details(&status) {
+        println!("{line}");
+    }
+    Ok(())
+}
+
 fn line(format: Format, status: &Status) -> anyhow::Result<String> {
     let state = status.state.to_string();
     Ok(match format {
@@ -21,7 +46,7 @@ fn line(format: Format, status: &Status) -> anyhow::Result<String> {
         Format::Json => serde_json::to_string(status)?,
         Format::Waybar => {
             let mut tooltip = vec![format!("mousecurve: {state}")];
-            tooltip.extend(status::lines(status));
+            tooltip.extend(details(status));
             serde_json::to_string(&serde_json::json!({
                 "text": state,
                 "alt": state,
@@ -32,13 +57,12 @@ fn line(format: Format, status: &Status) -> anyhow::Result<String> {
     })
 }
 
-pub fn run(format: Format) -> anyhow::Result<()> {
-    let mut stdout = io::stdout();
+pub fn watch(format: Format) -> anyhow::Result<()> {
     let mut last = String::new();
     loop {
         let next = line(format, &Status::read())?;
         if next != last {
-            writeln!(stdout, "{next}")?;
+            println!("{next}");
             last = next;
         }
         sleep(INTERVAL);

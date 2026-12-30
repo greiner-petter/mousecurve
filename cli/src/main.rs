@@ -1,18 +1,12 @@
-mod commands {
-    pub mod apply;
-    pub mod check;
-    pub mod completions;
-    pub mod import;
-    pub mod speed;
-    pub mod status;
-    pub mod switch;
-    pub mod watch;
-}
+mod settings;
+mod speed;
+mod status;
 
-use clap::{Parser, Subcommand};
+use clap::{CommandFactory, Parser, Subcommand};
 use clap_complete::Shell;
-use commands::{apply, check, completions, import, speed, status, switch, watch};
 use mousecurve_core::config::Source;
+use nix::sys::signal::{SigHandler, Signal, signal};
+use std::io;
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -31,8 +25,8 @@ enum Command {
     },
     #[command(about = "Print a line whenever the state changes, for status bars")]
     Watch {
-        #[arg(long, value_enum, default_value_t = watch::Format::Text)]
-        format: watch::Format,
+        #[arg(long, value_enum, default_value_t = status::Format::Text)]
+        format: status::Format,
     },
     #[command(about = "Apply the settings file to every mouse; runs at login")]
     Apply,
@@ -55,17 +49,23 @@ enum Command {
 }
 
 fn main() -> anyhow::Result<()> {
+    // Rust ignores SIGPIPE, which turns `mousecurvectl status | head` into a panic.
+    // SAFETY: the default action runs no handler, and no other thread exists yet.
+    unsafe { signal(Signal::SIGPIPE, SigHandler::SigDfl) }?;
     match Arguments::parse().command {
-        Command::Status { json } => status::run(json),
-        Command::Watch { format } => watch::run(format),
-        Command::Apply => apply::run(),
-        Command::On => switch::run(switch::Change::On),
-        Command::Off => switch::run(switch::Change::Off),
-        Command::Toggle => switch::run(switch::Change::Toggle),
-        Command::Speed => speed::run(),
-        Command::Check { file } => check::run(file),
-        Command::ImportRawaccel { file } => import::run(Source::RawAccel, &file),
-        Command::ImportYeetmouse { file } => import::run(Source::YeetMouse, &file),
-        Command::Completions { shell } => completions::run::<Arguments>(shell),
+        Command::Status { json } => status::print(json),
+        Command::Watch { format } => status::watch(format),
+        Command::Apply => settings::apply(),
+        Command::On => settings::set_active(|_| true),
+        Command::Off => settings::set_active(|_| false),
+        Command::Toggle => settings::set_active(|active| !active),
+        Command::Speed => speed::print(),
+        Command::Check { file } => settings::check(file),
+        Command::ImportRawaccel { file } => settings::import(Source::RawAccel, &file),
+        Command::ImportYeetmouse { file } => settings::import(Source::YeetMouse, &file),
+        Command::Completions { shell } => {
+            clap_complete::generate(shell, &mut Arguments::command(), "mousecurvectl", &mut io::stdout());
+            Ok(())
+        }
     }
 }

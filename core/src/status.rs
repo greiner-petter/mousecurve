@@ -1,5 +1,5 @@
 use crate::config::{self, Config};
-use crate::engine::{self, Mouse};
+use crate::engine::{self, Mouse, NotAtSeat};
 use serde::Serialize;
 use std::fmt;
 
@@ -78,7 +78,8 @@ impl Status {
         } else if !mice.iter().any(Mouse::works) {
             (State::Problem, Some("mousecurve could not be attached to any connected mouse".to_owned()))
         } else if let Err(error) = reachable {
-            (State::NoAccess, Some(format!("Can not reach your mice: {error:#}")))
+            let state = if error.is::<NotAtSeat>() { State::NoAccess } else { State::Problem };
+            (state, Some(format!("Can not reach your mice: {error:#}")))
         } else {
             (if config.active { State::On } else { State::Off }, None)
         };

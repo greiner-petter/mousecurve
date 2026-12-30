@@ -866,7 +866,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "mousecurve-core",
- "serde",
+ "nix",
  "serde_json",
 ]
 

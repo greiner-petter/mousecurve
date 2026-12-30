@@ -43,6 +43,7 @@ fn whatever_stops_every_mouse_has_a_state_and_a_problem() {
         (Status::new(config(), vec![], Err(anyhow!("no maps")), true), State::NoMice),
         (Status::new(config(), failed(), Err(anyhow!("no maps")), true), State::Problem),
         (Status::new(config(), works(), Err(NotAtSeat.into()), true), State::NoAccess),
+        (Status::new(config(), works(), Err(anyhow!("old engine")), true), State::Problem),
     ] {
         assert_eq!(status.state, state);
         assert!(status.problem.is_some());
