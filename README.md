@@ -96,17 +96,13 @@ Open **mousecurve** from your app menu. Changes apply as you make them, and the 
 
 ## Settings
 
-Your settings live in `~/.config/mousecurve/config.toml`. The app writes it, but it is meant to be readable and editable by hand. Only what differs from the defaults is written:
+Your settings live in `~/.config/mousecurve`. The app writes them, but they are meant to be readable and editable by hand, and changes apply when you save. Only what differs from the defaults is written.
+
+`config.toml` holds what belongs to this computer:
 
 ```toml
 version = 1
-
-[profiles.Default]
-sensitivity = 1.2
-
-[profiles.Default.curve]
-type = "synchronous"
-sync_speed = 8.0
+profile = "Gaming"
 
 [[mouse]]
 id = "046d:c094"
@@ -114,9 +110,19 @@ name = "Logitech G Pro X Superlight"
 dpi = 1600
 ```
 
-The file can hold several profiles. One is in use for all mice, chosen at the top of the file, such as `profile = "Gaming"` for `[profiles.Gaming]`, or with `mousecurvectl profile Gaming`.
+Every file in `profiles` is one profile, named after its file. This is `profiles/Gaming.toml`:
 
-A misspelled or unknown setting is an error that names the line, rather than being ignored. `mousecurvectl status` shows it, and so does the app.
+```toml
+sensitivity = 1.2
+
+[curve]
+type = "synchronous"
+sync_speed = 8.0
+```
+
+To share a profile, send its file. To add one, put its file into `profiles`, then switch to it with `mousecurvectl profile Gaming`. One profile is in use for all mice, `Default` unless you choose another.
+
+A misspelled or unknown setting is an error that names the file and line, rather than being ignored. `mousecurvectl status` shows it, and so does the app.
 
 ## How it works
 

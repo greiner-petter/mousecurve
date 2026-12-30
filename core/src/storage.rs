@@ -12,6 +12,24 @@ pub fn read(path: &Path) -> anyhow::Result<Option<String>> {
     }
 }
 
+pub fn file_names(folder: &Path) -> anyhow::Result<Vec<String>> {
+    let entries: io::Result<Vec<_>> = fs::read_dir(folder).and_then(Iterator::collect);
+    match entries {
+        Ok(entries) => Ok(entries.iter().filter_map(|entry| entry.file_name().into_string().ok()).collect()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error).with_context(|| format!("reading {}", folder.display())),
+    }
+}
+
+pub fn remove(path: &Path) -> anyhow::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => {
+            Err(error).with_context(|| format!("removing {}", path.display()))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn write(path: &Path, text: &str) -> anyhow::Result<()> {
     let directory = path.parent().with_context(|| format!("{} has no folder", path.display()))?;
     let write = || -> io::Result<()> {

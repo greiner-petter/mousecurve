@@ -6,10 +6,11 @@ use super::mice;
 use adw::prelude::*;
 use gtk::{gio, glib};
 use mousecurve_core::accel::Profile;
-use mousecurve_core::config::{Config, Profiles, Source, validate_profile};
+use mousecurve_core::config::{self, BadFile, Config, Profiles, Source, validate_profile};
 use mousecurve_core::engine::{self, Mouse};
 use mousecurve_core::status::Status;
 use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -26,34 +27,40 @@ enum BannerAction {
 
 const EDITING_ACTIONS: [&str; 4] = ["reset-profile", "devices", "import-rawaccel", "import-yeetmouse"];
 
+#[derive(Clone)]
+struct FileProblem {
+    file: PathBuf,
+    details: String,
+}
+
 pub struct Window {
     window: adw::ApplicationWindow,
     toasts: adw::ToastOverlay,
     banner: adw::Banner,
     banner_action: Cell<BannerAction>,
-    path: std::path::PathBuf,
+    folder: PathBuf,
     config: Rc<RefCell<Config>>,
     saved: RefCell<Config>,
     pending_save: RefCell<Option<glib::SourceId>>,
     status: RefCell<Option<Status>>,
     apply_problem: RefCell<String>,
     curve_problem: RefCell<String>,
-    file_problem: RefCell<Option<String>>,
+    file_problem: RefCell<Option<FileProblem>>,
     problem_dialog: RefCell<Option<adw::AlertDialog>>,
     desktop: Desktop,
     desktop_accelerates: Cell<bool>,
     kernel_driver: Cell<Option<&'static str>>,
     graph: Rc<Graph>,
     editor: Rc<Editor>,
-    monitor: RefCell<Option<gio::FileMonitor>>,
+    monitors: RefCell<Vec<gio::FileMonitor>>,
 }
 
 impl Window {
     /// A file that does not load leaves the defaults showing and nothing saved, so the file stays as it is.
-    pub fn new(application: &adw::Application, path: std::path::PathBuf, loaded: anyhow::Result<Config>) -> Rc<Self> {
+    pub fn new(application: &adw::Application, folder: PathBuf, loaded: anyhow::Result<Config>) -> Rc<Self> {
         let (config, file_problem) = match loaded {
             Ok(config) => (config, None),
-            Err(error) => (Config::default(), Some(problem_details(&error))),
+            Err(error) => (Config::default(), Some(file_problem(&folder, &error))),
         };
         let saved = RefCell::new(config.clone());
         let config = Rc::new(RefCell::new(config));
@@ -82,7 +89,7 @@ impl Window {
                 toasts: adw::ToastOverlay::new(),
                 banner: adw::Banner::new(""),
                 banner_action: Cell::new(BannerAction::None),
-                path,
+                folder,
                 graph: Graph::new(Rc::clone(&config)),
                 editor: Editor::new(Rc::clone(&config), changed, active_changed),
                 config,
@@ -96,7 +103,7 @@ impl Window {
                 desktop: Desktop::detect(),
                 desktop_accelerates: Cell::new(false),
                 kernel_driver: Cell::new(None),
-                monitor: RefCell::new(None),
+                monitors: RefCell::default(),
             }
         });
         window.build(application);
@@ -264,11 +271,13 @@ impl Window {
         if config == *self.saved.borrow() {
             return;
         }
-        match config.save(&self.path) {
-            Ok(()) => {
-                self.apply(&config);
-                *self.saved.borrow_mut() = config;
-            }
+        let saved = config::lock(&self.folder).and_then(|_lock| {
+            config.save(&self.folder, &self.saved.borrow())?;
+            self.apply(&config);
+            Ok(())
+        });
+        match saved {
+            Ok(()) => *self.saved.borrow_mut() = config,
             Err(error) => self.report(&error),
         }
     }
@@ -337,22 +346,24 @@ impl Window {
     }
 
     fn watch_files(self: &Rc<Self>) {
-        let Some(directory) = self.path.parent() else { return };
-        let _ = std::fs::create_dir_all(directory);
-        match gio::File::for_path(directory)
-            .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
-        {
-            Ok(monitor) => {
-                monitor.connect_changed(weak!(self, |window, _, _, _, _| {
-                    window.file_changed();
-                }));
-                self.monitor.replace(Some(monitor));
+        let profiles = self.folder.join("profiles");
+        let _ = std::fs::create_dir_all(&profiles);
+        for folder in [&self.folder, &profiles] {
+            match gio::File::for_path(folder)
+                .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+            {
+                Ok(monitor) => {
+                    monitor.connect_changed(weak!(self, |window, _, _, _, _| {
+                        window.file_changed();
+                    }));
+                    self.monitors.borrow_mut().push(monitor);
+                }
+                Err(error) => self.toast(&format!("Changes made elsewhere will not show up: {error}")),
             }
-            Err(error) => self.toast(&format!("Changes made elsewhere will not show up: {error}")),
         }
     }
 
-    fn set_file_problem(&self, problem: Option<String>) {
+    fn set_file_problem(&self, problem: Option<FileProblem>) {
         let readable = problem.is_none();
         *self.file_problem.borrow_mut() = problem;
         let dialog = if readable { self.problem_dialog.take() } else { None };
@@ -369,11 +380,11 @@ impl Window {
     }
 
     fn file_changed(&self) {
-        let config = match Config::load(&self.path) {
+        let config = match Config::load(&self.folder) {
             Ok(config) => config,
             Err(error) => {
                 if self.pending_save.borrow().is_none() {
-                    self.set_file_problem(Some(problem_details(&error)));
+                    self.set_file_problem(Some(file_problem(&self.folder, &error)));
                 }
                 return;
             }
@@ -390,8 +401,8 @@ impl Window {
             }
             return;
         }
-        // The file holds only the chosen curves' settings; comparing files keeps the others this session set.
-        if config.text().ok() != self.saved.borrow().text().ok() {
+        // The files hold only the chosen curves' settings; comparing them keeps the others this session set.
+        if config.files().ok() != self.saved.borrow().files().ok() {
             self.use_loaded(config);
         }
     }
@@ -404,9 +415,9 @@ impl Window {
     }
 
     fn show_file_problem(self: &Rc<Self>) {
-        let Some(problem) = self.file_problem.borrow().clone() else { return };
+        let Some(FileProblem { file, details }) = self.file_problem.borrow().clone() else { return };
         let details = gtk::Label::builder()
-            .label(&problem)
+            .label(&details)
             .wrap(true)
             .wrap_mode(gtk::pango::WrapMode::WordChar)
             .xalign(0.0)
@@ -419,13 +430,13 @@ impl Window {
             .build();
         let card = gtk::Box::builder().css_classes(["card"]).build();
         card.append(&details);
-        let backup = backup_path(&self.path);
+        let backup = backup_path(&file);
         let dialog = adw::AlertDialog::builder()
             .heading("Settings File Problem")
             .body(format!(
                 "Until {} is fixed, mousecurve shows the defaults and saves nothing. Start Over sets the file aside \
                  as {}.",
-                home_relative(&self.path),
+                home_relative(&file),
                 backup.file_name().unwrap_or_default().to_string_lossy()
             ))
             .extra_child(&card)
@@ -437,8 +448,8 @@ impl Window {
             None,
             weak!(self, |window, _, response| {
                 match response {
-                    "open" => window.open_file(),
-                    "start-over" => window.start_over(),
+                    "open" => window.open_file(&file),
+                    "start-over" => window.start_over(&file),
                     _ => {}
                 }
             }),
@@ -450,8 +461,8 @@ impl Window {
         self.problem_dialog.replace(Some(dialog));
     }
 
-    fn open_file(&self) {
-        let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(&self.path)));
+    fn open_file(&self, file: &Path) {
+        let launcher = gtk::FileLauncher::new(Some(&gio::File::for_path(file)));
         let toasts = self.toasts.clone();
         launcher.launch(Some(&self.window), gio::Cancellable::NONE, move |result| {
             if let Err(error) = result {
@@ -460,9 +471,13 @@ impl Window {
         });
     }
 
-    fn start_over(&self) {
-        match std::fs::rename(&self.path, backup_path(&self.path)) {
-            Ok(()) => self.use_loaded(Config::default()),
+    fn start_over(&self, file: &Path) {
+        // Every file may be empty, but a profile in use has to exist.
+        match std::fs::rename(file, backup_path(file)).and_then(|()| std::fs::write(file, "")) {
+            Ok(()) => match Config::load(&self.folder) {
+                Ok(config) => self.use_loaded(config),
+                Err(error) => self.set_file_problem(Some(file_problem(&self.folder, &error))),
+            },
             Err(error) => self.toast(&format!("Could not set the file aside: {error}")),
         }
     }
@@ -605,18 +620,20 @@ impl Window {
 }
 
 /// The cause alone; the dialog already names the file.
-fn problem_details(error: &anyhow::Error) -> String {
+fn file_problem(folder: &Path, error: &anyhow::Error) -> FileProblem {
+    let file = error.downcast_ref::<BadFile>().map_or_else(|| folder.join("config.toml"), |BadFile(file)| file.clone());
     let causes: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
-    if causes.is_empty() { error.to_string() } else { causes.join(": ") }
+    let details = if causes.is_empty() { error.to_string() } else { causes.join(": ") };
+    FileProblem { file, details }
 }
 
-fn backup_path(path: &std::path::Path) -> std::path::PathBuf {
+fn backup_path(path: &Path) -> PathBuf {
     let mut name = path.file_name().unwrap_or_default().to_owned();
     name.push(".bak");
     path.with_file_name(name)
 }
 
-fn home_relative(path: &std::path::Path) -> String {
+fn home_relative(path: &Path) -> String {
     match std::env::var_os("HOME").and_then(|home| path.strip_prefix(home).ok()) {
         Some(rest) => format!("~/{}", rest.display()),
         None => path.display().to_string(),

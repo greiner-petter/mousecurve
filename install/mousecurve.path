@@ -5,6 +5,7 @@ ConditionUser=!@system
 
 [Path]
 PathChanged=%E/mousecurve/config.toml
+PathChanged=%E/mousecurve/profiles
 Unit=mousecurve.service
 
 [Install]

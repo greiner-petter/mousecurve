@@ -9,10 +9,19 @@ use crate::storage;
 use anyhow::{Context, bail};
 use serde::{Deserialize, Serialize};
 use smart_default::SmartDefault;
+use std::collections::BTreeMap;
+use std::fmt;
+use std::fs::{self, File};
+use std::io;
 use std::path::{Path, PathBuf};
+
+use file::{ProfileFile, SettingsFile};
 
 pub use profiles::Profiles;
 pub use validation::validate_profile;
+
+const SETTINGS: &str = "config.toml";
+const PROFILES: &str = "profiles";
 
 #[derive(Clone, Debug, PartialEq, SmartDefault)]
 pub struct Config {
@@ -92,36 +101,84 @@ struct Imported {
     left_out: Vec<String>,
 }
 
-pub fn path() -> anyhow::Result<PathBuf> {
+/// Marks an error as the fault of what a settings file says.
+#[derive(Debug)]
+pub struct BadFile(pub PathBuf);
+
+impl fmt::Display for BadFile {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} has a problem", self.0.display())
+    }
+}
+
+pub fn folder() -> anyhow::Result<PathBuf> {
     let config = dirs::config_dir().context("neither XDG_CONFIG_HOME nor HOME is set")?;
-    Ok(config.join("mousecurve").join("config.toml"))
+    Ok(config.join("mousecurve"))
+}
+
+/// Keeps the service from applying settings while a program is halfway through saving them.
+#[must_use = "dropping it unlocks the settings"]
+pub fn lock(folder: &Path) -> anyhow::Result<File> {
+    let lock = || {
+        fs::create_dir_all(folder)?;
+        let file = File::open(folder)?;
+        file.lock()?;
+        Ok::<_, io::Error>(file)
+    };
+    lock().with_context(|| format!("locking {}", folder.display()))
+}
+
+fn load_profiles(folder: &Path) -> anyhow::Result<BTreeMap<String, Profile>> {
+    let mut profiles = BTreeMap::new();
+    for file in storage::file_names(folder)? {
+        let Some(name) = file.strip_suffix(".toml").filter(|name| !name.starts_with('.')) else { continue };
+        let path = folder.join(&file);
+        let parse = |text: &str| {
+            let profile = toml::from_str::<ProfileFile>(text)?.profile()?;
+            validate_profile(&profile)?;
+            anyhow::Ok(profile)
+        };
+        let Some(text) = storage::read(&path)? else { continue };
+        profiles.insert(name.to_owned(), parse(&text).context(BadFile(path))?);
+    }
+    Ok(profiles)
 }
 
 impl Config {
-    pub fn parse(text: &str) -> anyhow::Result<Self> {
-        let config = toml::from_str::<file::File>(text)?.config()?;
-        config.validate()?;
-        Ok(config)
+    pub fn load(folder: &Path) -> anyhow::Result<Self> {
+        let profiles = load_profiles(&folder.join(PROFILES))?;
+        let path = folder.join(SETTINGS);
+        let text = storage::read(&path)?.unwrap_or_default();
+        let parse = || toml::from_str::<SettingsFile>(&text)?.config(profiles);
+        parse().context(BadFile(path))
     }
 
-    fn validate(&self) -> anyhow::Result<()> {
-        self.profiles
-            .iter()
-            .try_for_each(|(name, profile)| validate_profile(profile).with_context(|| format!("profiles.{name}")))
+    /// What each file says, by its path in the settings folder.
+    pub fn files(&self) -> anyhow::Result<BTreeMap<PathBuf, String>> {
+        let mut files = BTreeMap::from([(SETTINGS.into(), toml::to_string(&SettingsFile::read(self))?)]);
+        for (name, profile) in self.profiles.iter() {
+            let text = toml::to_string(&ProfileFile::read(profile))?;
+            files.insert(Path::new(PROFILES).join(format!("{name}.toml")), text);
+        }
+        Ok(files)
     }
 
-    pub fn load(path: &Path) -> anyhow::Result<Self> {
-        let Some(text) = storage::read(path)? else { return Ok(Self::default()) };
-        Self::parse(&text).with_context(|| format!("{} has a problem", path.display()))
-    }
-
-    pub fn text(&self) -> anyhow::Result<String> {
-        Ok(toml::to_string(&file::File::read(self))?)
-    }
-
-    pub fn save(&self, path: &Path) -> anyhow::Result<()> {
-        self.validate()?;
-        storage::write(path, &self.text()?)
+    /// Touches only what differs from `before`, so profiles that were added by hand in the meantime stay.
+    pub fn save(&self, folder: &Path, before: &Self) -> anyhow::Result<()> {
+        for (name, profile) in self.profiles.iter() {
+            validate_profile(profile).with_context(|| format!("profile \"{name}\""))?;
+        }
+        let (files, before) = (self.files()?, before.files()?);
+        // Backwards, so that config.toml comes last and never names a profile that is not there yet.
+        for (path, text) in files.iter().rev() {
+            if before.get(path) != Some(text) {
+                storage::write(&folder.join(path), text)?;
+            }
+        }
+        for path in before.keys().filter(|path| !files.contains_key(*path)) {
+            storage::remove(&folder.join(path))?;
+        }
+        Ok(())
     }
 
     pub fn mouse(&self, identity: &MouseIdentity) -> Option<&MouseSettings> {
@@ -140,7 +197,7 @@ impl Config {
         let mut imported = if text.trim_start().starts_with('{') {
             rawaccel::import(text)?
         } else if text.lines().any(|line| line.trim_start().starts_with('[')) {
-            bail!("this looks like a file from mousecurve, which `import` does not read")
+            bail!("this looks like a mousecurve profile; put it in the profiles folder next to config.toml instead")
         } else {
             yeetmouse::import(text)?
         };

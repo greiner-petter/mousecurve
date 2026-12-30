@@ -1,3 +1,4 @@
+use super::profiles::DEFAULT_NAME;
 use super::{Config, MouseIdentity, MouseSettings, Profiles};
 use crate::accel::{AccelArgs, CapMode, Mode, Profile};
 use anyhow::{Context, bail};
@@ -209,7 +210,7 @@ impl ProfileFile {
         }
     }
 
-    fn profile(&self) -> anyhow::Result<Profile> {
+    pub fn profile(&self) -> anyhow::Result<Profile> {
         let mut profile = Profile::default();
         if let Some(sensitivity) = self.sensitivity {
             profile.sensitivity = sensitivity;
@@ -281,15 +282,13 @@ impl MouseFile {
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct File {
+pub struct SettingsFile {
     #[serde(default = "current_version")]
     version: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     active: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     profile: Option<String>,
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    profiles: BTreeMap<String, ProfileFile>,
     #[serde(default, rename = "mouse", skip_serializing_if = "Vec::is_empty")]
     mice: Vec<MouseFile>,
 }
@@ -298,36 +297,23 @@ fn current_version() -> u32 {
     VERSION
 }
 
-impl File {
+impl SettingsFile {
     pub fn read(config: &Config) -> Self {
         Self {
             version: VERSION,
             active: (!config.active).then_some(false),
-            profile: (config.profiles.iter().len() > 1).then(|| config.profiles.name().to_owned()),
-            profiles: config
-                .profiles
-                .iter()
-                .map(|(name, profile)| (name.to_owned(), ProfileFile::read(profile)))
-                .collect(),
+            profile: changed(&config.profiles.name().to_owned(), &DEFAULT_NAME.to_owned()),
             mice: config.mice.iter().filter_map(MouseFile::read).collect(),
         }
     }
 
-    pub fn config(&self) -> anyhow::Result<Config> {
+    pub fn config(&self, profiles: BTreeMap<String, Profile>) -> anyhow::Result<Config> {
         if self.version > VERSION {
             bail!("the file is version {}, from a newer mousecurve that reads up to version {VERSION}", self.version);
         }
         if self.version != VERSION {
             bail!("there is no version {}; this mousecurve reads version {VERSION}", self.version);
         }
-        let profiles = self
-            .profiles
-            .iter()
-            .map(|(name, file)| {
-                let profile = file.profile().with_context(|| format!("profiles.{name}"))?;
-                Ok((name.clone(), profile))
-            })
-            .collect::<anyhow::Result<_>>()?;
         let profiles = Profiles::new(profiles, self.profile.as_deref())?;
         let mice = self
             .mice

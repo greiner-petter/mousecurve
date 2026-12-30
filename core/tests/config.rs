@@ -1,12 +1,47 @@
 use mousecurve_core::accel::{AccelArgs, CapMode, Mode, Profile, SpeedArgs};
-use mousecurve_core::config::{Config, MouseIdentity, MouseSettings};
-use std::path::PathBuf;
+use mousecurve_core::config::{BadFile, Config, MouseIdentity, MouseSettings};
+use std::fs;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
+
+const DEFAULT: &str = "profiles/Default.toml";
 
 fn scratch() -> (TempDir, PathBuf) {
     let directory = tempfile::tempdir().unwrap();
-    let path = directory.path().join("mousecurve").join("config.toml");
-    (directory, path)
+    let folder = directory.path().join("mousecurve");
+    (directory, folder)
+}
+
+fn put(folder: &Path, files: &[(&str, &str)]) {
+    for (path, text) in files {
+        let path = folder.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+}
+
+fn load(files: &[(&str, &str)]) -> anyhow::Result<Config> {
+    let (_directory, folder) = scratch();
+    put(&folder, files);
+    Config::load(&folder)
+}
+
+/// Without the path of the file, which is a temporary one here.
+fn reason(files: &[(&str, &str)]) -> String {
+    let error = load(files).unwrap_err();
+    let BadFile(file) = error.downcast_ref().unwrap();
+    let causes: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
+    format!("{}: {}", file.file_name().unwrap().display(), causes.join(": "))
+}
+
+fn text(config: &Config, path: &str) -> String {
+    config.files().unwrap()[Path::new(path)].clone()
+}
+
+fn round_trip(config: &Config) -> Config {
+    let (_directory, folder) = scratch();
+    config.save(&folder, &Config::default()).unwrap();
+    Config::load(&folder).unwrap()
 }
 
 fn identity(vendor: u16, product: u16, name: &str) -> MouseIdentity {
@@ -24,41 +59,35 @@ fn with_curve(args: AccelArgs) -> Config {
 }
 
 #[test]
-fn a_missing_file_means_the_defaults() {
-    let (_directory, path) = scratch();
-    assert_eq!(Config::load(&path).unwrap(), Config::default());
+fn missing_files_mean_the_defaults() {
+    assert_eq!(load(&[]).unwrap(), Config::default());
+    assert_eq!(load(&[("config.toml", ""), (DEFAULT, "")]).unwrap(), Config::default());
 }
 
 #[test]
-fn the_file_round_trips() {
-    let (_directory, path) = scratch();
+fn the_files_round_trip() {
     let mut config = with_curve(AccelArgs { mode: Mode::Natural, limit: 2.0, ..AccelArgs::default() });
     config.mouse_mut(&identity(0x046d, 0xc08b, "G Pro")).dpi = 1600;
-    config.save(&path).unwrap();
-    assert_eq!(Config::load(&path).unwrap(), config);
+    let gaming = config.profiles.add("Gaming", Profile { sensitivity: 2.0, ..Profile::default() });
+    assert_eq!(round_trip(&config), config);
+    config.profiles.select(&gaming).unwrap();
+    assert_eq!(round_trip(&config), config);
 }
 
 #[test]
 fn only_changed_settings_of_the_chosen_curve_are_written() {
     let config = with_curve(AccelArgs { mode: Mode::Classic, acceleration: 0.01, gamma: 3.0, ..AccelArgs::default() });
-    assert_eq!(
-        config.text().unwrap(),
-        "version = 1\n\n[profiles.Default.curve]\ntype = \"classic\"\nacceleration = 0.01\n"
-    );
-}
-
-#[test]
-fn defaults_write_almost_nothing() {
-    assert_eq!(Config::default().text().unwrap(), "version = 1\n\n[profiles.Default]\n");
-    assert_eq!(Config::parse("").unwrap(), Config::default());
+    assert_eq!(text(&config, "config.toml"), "version = 1\n");
+    assert_eq!(text(&config, DEFAULT), "[curve]\ntype = \"classic\"\nacceleration = 0.01\n");
+    assert_eq!(text(&Config::default(), DEFAULT), "");
 }
 
 #[test]
 fn a_cap_keeps_only_the_values_it_uses() {
     let capped = |cap_mode| AccelArgs { mode: Mode::Power, cap: [20.0, 2.0].into(), cap_mode, ..AccelArgs::default() };
-    let sensitivity = with_curve(capped(CapMode::Output)).text().unwrap();
+    let sensitivity = text(&with_curve(capped(CapMode::Output)), DEFAULT);
     assert!(sensitivity.contains("cap_sensitivity = 2.0") && !sensitivity.contains("cap_speed"));
-    let speed = with_curve(capped(CapMode::Input)).text().unwrap();
+    let speed = text(&with_curve(capped(CapMode::Input)), DEFAULT);
     assert!(speed.contains("cap = \"speed\"\ncap_speed = 20.0") && !speed.contains("cap_sensitivity"));
 }
 
@@ -69,67 +98,100 @@ fn separate_curves_are_horizontal_and_vertical() {
         accel_x: AccelArgs { mode: Mode::Jump, ..AccelArgs::default() },
         ..Profile::default()
     });
-    let text = config.text().unwrap();
-    assert!(text.contains("[profiles.Default.horizontal]\ntype = \"jump\"\n"));
-    assert!(text.contains("[profiles.Default.vertical]\ntype = \"off\"\n"));
-    assert_eq!(Config::parse(&text).unwrap(), config);
-    assert!(
-        Config::parse("[profiles.Default.curve]\ntype = \"off\"\n[profiles.Default.vertical]\ntype = \"off\"\n")
-            .is_err()
-    );
+    let text = text(&config, DEFAULT);
+    assert!(text.contains("[horizontal]\ntype = \"jump\"\n"));
+    assert!(text.contains("[vertical]\ntype = \"off\"\n"));
+    assert_eq!(round_trip(&config), config);
+    assert!(load(&[(DEFAULT, "[curve]\ntype = \"off\"\n[vertical]\ntype = \"off\"\n")]).is_err());
 }
 
 #[test]
 fn unknown_settings_are_errors() {
-    for text in [
-        "[profiles.Default]\nsensitivty = 2.0\n",
-        "[profiles.Default.curve]\ntype = \"classic\"\ngamma = 2.0\n",
-        "[profiles.Default.curve]\ntype = \"off\"\nlimit = 2.0\n",
-        "[[mouse]]\nid = \"046d:c08b\"\ndpii = 1600\n",
-        "[curve]\nsensitivity = 1.0\n",
+    for file in [
+        (DEFAULT, "sensitivty = 2.0\n"),
+        (DEFAULT, "[curve]\ntype = \"classic\"\ngamma = 2.0\n"),
+        (DEFAULT, "[curve]\ntype = \"off\"\nlimit = 2.0\n"),
+        ("config.toml", "[[mouse]]\nid = \"046d:c08b\"\ndpii = 1600\n"),
+        ("config.toml", "[profiles.Default]\nsensitivity = 1.0\n"),
     ] {
-        assert!(Config::parse(text).is_err(), "{text}");
+        assert!(load(&[file]).is_err(), "{file:?}");
     }
 }
 
 #[test]
-fn invalid_values_name_their_setting() {
-    let error = Config::parse("[profiles.Default.curve]\ntype = \"classic\"\npower = 0.5\n").unwrap_err();
-    assert_eq!(format!("{error:#}"), "profiles.Default: curve: power must be greater than 1");
-    let error = Config::parse("[profiles.Default]\nsensitivity = inf\n").unwrap_err();
-    assert_eq!(format!("{error:#}"), "profiles.Default: sensitivity must be a finite number");
+fn problems_name_their_file_and_setting() {
+    assert_eq!(
+        reason(&[(DEFAULT, "[curve]\ntype = \"classic\"\npower = 0.5\n")]),
+        "Default.toml: curve: power must be greater than 1"
+    );
+    assert_eq!(
+        reason(&[("profiles/Other.toml", "sensitivity = inf\n")]),
+        "Other.toml: sensitivity must be a finite number"
+    );
+    assert_eq!(
+        reason(&[("config.toml", "profile = \"B\"\n"), ("profiles/A.toml", "")]),
+        "config.toml: profile = \"B\", but there is no such profile"
+    );
 }
 
 #[test]
 fn newer_files_are_refused() {
-    assert!(Config::parse("version = 2\n").is_err());
+    assert!(load(&[("config.toml", "version = 2\n")]).is_err());
 }
 
 #[test]
-fn one_of_several_profiles_is_in_use() {
-    let text = "version = 1\nprofile = \"B\"\n\n[profiles.A]\n\n[profiles.B]\nsensitivity = 2.0\n";
-    let config = Config::parse(text).unwrap();
-    assert_eq!((config.profiles.name(), config.profiles.current().sensitivity), ("B", 2.0));
-    assert_eq!(config.text().unwrap(), text);
+fn a_profile_dropped_into_the_folder_waits_to_be_chosen() {
+    let files = [("profiles/B.toml", "sensitivity = 2.0\n"), ("profiles/.C.toml", "?"), ("profiles/D.toml.bak", "?")];
+    let mut config = load(&files).unwrap();
+    assert_eq!(config.profiles, {
+        let mut expected = Config::default().profiles;
+        expected.add("B", Profile { sensitivity: 2.0, ..Profile::default() });
+        expected
+    });
+    config.profiles.select("B").unwrap();
+    assert_eq!(text(&config, "config.toml"), "version = 1\nprofile = \"B\"\n");
 }
 
 #[test]
-fn the_profile_in_use_is_never_a_guess() {
-    assert_eq!(Config::parse("[profiles.Gaming]\n").unwrap().profiles.name(), "Gaming");
-    assert!(Config::parse("[profiles.A]\n[profiles.B]\n").is_err());
-    assert!(Config::parse("profile = \"B\"\n[profiles.A]\n").is_err());
-    assert!(Config::parse("profile = \"B\"\n").is_err());
+fn a_save_touches_only_what_changed() {
+    let (_directory, folder) = scratch();
+    put(&folder, &[("config.toml", "# mine\n"), ("profiles/A.toml", "# mine\n"), ("profiles/B.toml", "")]);
+    let before = Config::load(&folder).unwrap();
+    put(&folder, &[("profiles/New.toml", "sensitivity = 3.0\n")]);
+
+    let mut config = before.clone();
+    config.profiles.rename("B", "C").unwrap();
+    config.profiles.current_mut().sensitivity = 2.0;
+    config.save(&folder, &before).unwrap();
+    for (path, text) in [
+        ("config.toml", "# mine\n"),
+        ("profiles/A.toml", "# mine\n"),
+        ("profiles/C.toml", ""),
+        ("profiles/New.toml", "sensitivity = 3.0\n"),
+        (DEFAULT, "sensitivity = 2.0\n"),
+    ] {
+        assert_eq!(fs::read_to_string(folder.join(path)).unwrap(), text, "{path}");
+    }
+    assert!(!folder.join("profiles/B.toml").exists());
 }
 
 #[test]
-fn profiles_that_are_not_in_use_are_checked_too() {
-    let (_directory, path) = scratch();
-    let error = Config::parse("profile = \"A\"\n[profiles.A]\n[profiles.B]\nsensitivity = inf\n").unwrap_err();
-    assert_eq!(format!("{error:#}"), "profiles.B: sensitivity must be a finite number");
+fn a_profile_that_does_not_work_is_not_saved() {
+    let (_directory, folder) = scratch();
     let mut config = Config::default();
     config.profiles.add("B", Profile { sensitivity: f64::NAN, ..Profile::default() });
-    assert!(config.save(&path).is_err());
-    assert!(!path.exists());
+    assert!(config.save(&folder, &Config::default()).is_err());
+    assert!(!folder.exists());
+}
+
+#[test]
+fn every_profile_name_is_a_file_name() {
+    let mut config = Config::default();
+    for (wanted, name) in [("../a/b", "-a-b"), (".hidden", "hidden"), ("", "Profile"), ("v1.2", "v1.2")] {
+        assert_eq!(config.profiles.add(wanted, Profile::default()), name);
+    }
+    assert!(config.profiles.rename("v1.2", "a/b").is_err());
+    assert_eq!(round_trip(&config), config);
 }
 
 #[test]
@@ -176,18 +238,18 @@ fn mice_are_written_by_id_and_only_when_changed() {
     let mut config = Config::default();
     config.mouse_mut(&identity(0x046d, 0xc08b, "G Pro")).dpi = 1600;
     config.mouse_mut(&identity(0x1532, 0x008a, "Viper"));
-    let text = config.text().unwrap();
+    let text = text(&config, "config.toml");
     assert!(text.ends_with("[[mouse]]\nid = \"046d:c08b\"\nname = \"G Pro\"\ndpi = 1600\n"), "{text}");
     assert!(!text.contains("Viper"));
-    assert!(Config::parse("[[mouse]]\nid = \"46d:c08b\"\n").is_err());
+    assert!(load(&[("config.toml", "[[mouse]]\nid = \"46d:c08b\"\n")]).is_err());
 }
 
 #[test]
 fn acceleration_is_on_unless_the_file_says_off() {
     assert!(Config::default().active);
-    let off = Config::parse("active = false\n").unwrap();
+    let off = load(&[("config.toml", "active = false\n")]).unwrap();
     assert!(!off.active);
-    assert_eq!(Config::parse(&off.text().unwrap()).unwrap(), off);
+    assert_eq!(round_trip(&off), off);
 }
 
 #[test]

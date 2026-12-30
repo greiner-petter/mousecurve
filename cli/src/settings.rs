@@ -5,10 +5,6 @@ use mousecurve_core::engine;
 use std::fs;
 use std::path::Path;
 
-fn load() -> anyhow::Result<Config> {
-    Config::load(&config::path()?)
-}
-
 /// At login the user's service can run before the engine hands them the mice; the hand-over applies it again.
 fn send(config: &Config) -> anyhow::Result<usize> {
     match engine::apply(config) {
@@ -21,15 +17,24 @@ fn send(config: &Config) -> anyhow::Result<usize> {
 }
 
 fn change<T>(edit: impl FnOnce(&mut Config) -> anyhow::Result<T>) -> anyhow::Result<T> {
-    let mut config = load()?;
+    let folder = config::folder()?;
+    let _lock = config::lock(&folder)?;
+    let before = Config::load(&folder)?;
+    let mut config = before.clone();
     let result = edit(&mut config)?;
-    config.save(&config::path()?)?;
+    config.save(&folder, &before)?;
     send(&config)?;
     Ok(result)
 }
 
+fn send_saved() -> anyhow::Result<usize> {
+    let folder = config::folder()?;
+    let _lock = config::lock(&folder)?;
+    send(&Config::load(&folder)?)
+}
+
 pub fn apply(notify: bool) -> anyhow::Result<()> {
-    let applied = load().and_then(|config| send(&config));
+    let applied = send_saved();
     if notify && let Err(error) = notify::show_new() {
         eprintln!("warning: no notification: {error:#}");
     }
@@ -70,7 +75,7 @@ pub fn set_mouse(id: &str, enabled: bool) -> anyhow::Result<()> {
 }
 
 pub fn list_profiles() -> anyhow::Result<()> {
-    let config = load()?;
+    let config = Config::load(&config::folder()?)?;
     for (name, _) in config.profiles.iter() {
         println!("{} {name}", if name == config.profiles.name() { "*" } else { " " });
     }

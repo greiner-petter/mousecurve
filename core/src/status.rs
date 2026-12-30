@@ -58,7 +58,7 @@ impl Status {
     pub fn read() -> Self {
         let mice = engine::mice();
         let supported = mice.iter().any(Mouse::works) || engine::supported();
-        let config = config::path().and_then(|path| Config::load(&path));
+        let config = config::folder().and_then(|folder| Config::load(&folder));
         Self::new(config, mice, engine::applied(), supported)
     }
 

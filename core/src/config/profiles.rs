@@ -1,8 +1,15 @@
 use crate::accel::Profile;
-use anyhow::{Context, bail, ensure};
+use anyhow::{Context, ensure};
 use std::collections::BTreeMap;
 
-const DEFAULT_NAME: &str = "Default";
+pub(super) const DEFAULT_NAME: &str = "Default";
+
+/// Every profile is a file by its name, and files that start with a dot are hidden.
+fn file_safe(name: &str) -> String {
+    let name = name.replace(['/', '\0'], "-");
+    let name = name.trim_start_matches('.').trim();
+    if name.is_empty() { "Profile".to_owned() } else { name.to_owned() }
+}
 
 /// The profile in use is always one of `all`.
 #[derive(Clone, Debug, PartialEq)]
@@ -19,14 +26,12 @@ impl Default for Profiles {
 }
 
 impl Profiles {
-    pub(super) fn new(all: BTreeMap<String, Profile>, wanted: Option<&str>) -> anyhow::Result<Self> {
-        let name = match (wanted, all.len()) {
-            (Some(name), _) => name.to_owned(),
-            (None, 0) => return Ok(Self::default()),
-            (None, 1) => all.keys().next().cloned().unwrap_or_default(),
-            (None, count) => bail!("there are {count} profiles; choose one with profile = \"name\""),
-        };
-        ensure!(all.contains_key(&name), "profile = \"{name}\", but there is no [profiles.{name}]");
+    pub(super) fn new(mut all: BTreeMap<String, Profile>, wanted: Option<&str>) -> anyhow::Result<Self> {
+        let name = wanted.unwrap_or(DEFAULT_NAME).to_owned();
+        if name == DEFAULT_NAME {
+            all.entry(name.clone()).or_default();
+        }
+        ensure!(all.contains_key(&name), "profile = \"{name}\", but there is no such profile");
         Ok(Self { name, all })
     }
 
@@ -53,7 +58,8 @@ impl Profiles {
     }
 
     pub fn add(&mut self, wanted: &str, profile: Profile) -> String {
-        let mut name = wanted.to_owned();
+        let wanted = file_safe(wanted);
+        let mut name = wanted.clone();
         let mut number = 2;
         while self.all.contains_key(&name) {
             name = format!("{wanted} {number}");
@@ -65,17 +71,19 @@ impl Profiles {
 
     /// Takes the place of a profile by that name only if nothing is lost.
     pub(super) fn import(&mut self, name: &str, profile: Profile) -> String {
-        match self.all.get_mut(name) {
+        let name = file_safe(name);
+        match self.all.get_mut(&name) {
             Some(own) if *own == profile || *own == Profile::default() => {
                 *own = profile;
-                name.to_owned()
+                name
             }
-            _ => self.add(name, profile),
+            _ => self.add(&name, profile),
         }
     }
 
     pub fn rename(&mut self, from: &str, to: &str) -> anyhow::Result<()> {
         ensure!(from == to || !self.all.contains_key(to), "there is already a profile \"{to}\"");
+        ensure!(file_safe(to) == to, "a profile can not be named \"{to}\"");
         let profile = self.all.remove(from).with_context(|| format!("there is no profile \"{from}\""))?;
         self.all.insert(to.to_owned(), profile);
         if self.name == from {

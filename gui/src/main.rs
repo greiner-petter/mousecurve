@@ -47,8 +47,8 @@ fn show_problem(application: &adw::Application, title: &str, description: &str) 
 }
 
 fn open_window(application: &adw::Application) -> Option<Rc<Window>> {
-    match config::path() {
-        Ok(path) => Some(Window::new(application, path.clone(), Config::load(&path))),
+    match config::folder() {
+        Ok(folder) => Some(Window::new(application, folder.clone(), Config::load(&folder))),
         Err(error) => {
             show_problem(application, "mousecurve can not find your settings", &format!("{error:#}"));
             None
