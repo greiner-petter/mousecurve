@@ -22,6 +22,8 @@ pub use validation::validate_profile;
 
 const SETTINGS: &str = "config.toml";
 const PROFILES: &str = "profiles";
+const STARTER_SETTINGS: &str = "version = 1\nprofile = \"Default\"\n";
+const STARTER_PROFILE: &str = "sensitivity = 1.0\n\n[curve]\ntype = \"off\"\n";
 
 #[derive(Clone, Debug, PartialEq, SmartDefault)]
 pub struct Config {
@@ -177,6 +179,17 @@ impl Config {
         }
         for path in before.keys().filter(|path| !files.contains_key(*path)) {
             storage::remove(&folder.join(path))?;
+        }
+        Ok(())
+    }
+
+    /// Leaves something to edit by hand, with the same meaning as no files at all.
+    pub fn create_missing(&self, folder: &Path) -> anyhow::Result<()> {
+        let profile = folder.join(PROFILES).join(format!("{}.toml", self.profiles.name()));
+        for (path, text) in [(profile, STARTER_PROFILE), (folder.join(SETTINGS), STARTER_SETTINGS)] {
+            if !path.exists() {
+                storage::write(&path, text)?;
+            }
         }
         Ok(())
     }

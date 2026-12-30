@@ -65,6 +65,26 @@ fn missing_files_mean_the_defaults() {
 }
 
 #[test]
+fn missing_files_are_created_with_the_defaults() {
+    let (_directory, folder) = scratch();
+    Config::default().create_missing(&folder).unwrap();
+    assert!(folder.join("config.toml").exists() && folder.join(DEFAULT).exists());
+    assert_eq!(Config::load(&folder).unwrap(), Config::default());
+}
+
+#[test]
+fn creating_missing_files_leaves_the_others_alone() {
+    let (_directory, folder) = scratch();
+    let files = [("config.toml", "profile = \"Gaming\"\n"), ("profiles/Gaming.toml", "sensitivity = 2.0\n")];
+    put(&folder, &files);
+    Config::load(&folder).unwrap().create_missing(&folder).unwrap();
+    for (path, text) in files {
+        assert_eq!(fs::read_to_string(folder.join(path)).unwrap(), text);
+    }
+    assert!(!folder.join(DEFAULT).exists());
+}
+
+#[test]
 fn the_files_round_trip() {
     let mut config = with_curve(AccelArgs { mode: Mode::Natural, limit: 2.0, ..AccelArgs::default() });
     config.mouse_mut(&identity(0x046d, 0xc08b, "G Pro")).dpi = 1600;

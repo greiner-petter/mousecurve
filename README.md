@@ -96,7 +96,7 @@ Open **mousecurve** from your app menu. Changes apply as you make them, and the 
 
 ## Settings
 
-Your settings live in `~/.config/mousecurve`. The app writes them, but they are meant to be readable and editable by hand, and changes apply when you save. Only what differs from the defaults is written.
+Your settings live in `~/.config/mousecurve`. The app writes them, but they are meant to be readable and editable by hand, and changes apply when you save. They are created with a flat curve, which changes nothing until you edit it. The app writes only what differs from the defaults.
 
 `config.toml` holds what belongs to this computer:
 

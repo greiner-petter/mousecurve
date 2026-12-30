@@ -30,7 +30,10 @@ fn change<T>(edit: impl FnOnce(&mut Config) -> anyhow::Result<T>) -> anyhow::Res
 fn send_saved() -> anyhow::Result<usize> {
     let folder = config::folder()?;
     let _lock = config::lock(&folder)?;
-    send(&Config::load(&folder)?)
+    let config = Config::load(&folder)?;
+    let applied = send(&config);
+    config.create_missing(&folder)?;
+    applied
 }
 
 pub fn apply(notify: bool) -> anyhow::Result<()> {
