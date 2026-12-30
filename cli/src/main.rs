@@ -2,10 +2,8 @@ mod notify;
 mod settings;
 mod status;
 
-use clap::{CommandFactory, Parser, Subcommand};
-use clap_complete::Shell;
+use clap::{Parser, Subcommand};
 use nix::sys::signal::{SigHandler, Signal, signal};
-use std::io;
 use std::path::PathBuf;
 
 #[derive(Parser)]
@@ -52,8 +50,6 @@ enum Command {
     Profile { name: Option<String> },
     #[command(about = "Add and use the profiles from a Raw Accel or YeetMouse settings file")]
     Import { file: PathBuf },
-    #[command(about = "Print the completion script for a shell", hide = true)]
-    Completions { shell: Shell },
 }
 
 fn main() -> anyhow::Result<()> {
@@ -72,9 +68,5 @@ fn main() -> anyhow::Result<()> {
         Command::Profile { name: None } => settings::list_profiles(),
         Command::Profile { name: Some(name) } => settings::select_profile(&name),
         Command::Import { file } => settings::import(&file),
-        Command::Completions { shell } => {
-            clap_complete::generate(shell, &mut Arguments::command(), "mousecurvectl", &mut io::stdout());
-            Ok(())
-        }
     }
 }

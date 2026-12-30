@@ -7,9 +7,9 @@ pkgdesc='Mouse acceleration for Linux, in the kernel through HID-BPF'
 arch=('x86_64' 'aarch64')
 url='https://github.com/greiner-petter/mousecurve'
 license=('MIT')
-depends=('gcc-libs' 'glibc' 'glib2' 'gtk4' 'libadwaita' 'systemd-libs' 'libbpf' 'libnotify')
+depends=('libgcc' 'glibc' 'glib2' 'gtk4' 'libadwaita' 'systemd-libs' 'libbpf' 'libnotify')
 makedepends=('cargo' 'clang')
-install=install/mousecurve.install
+install=install/arch/mousecurve.install
 
 build() {
   cd "$startdir"
@@ -28,12 +28,8 @@ package() {
   install -Dm644 install/mousecurve.{service,path} -t "$user"
   install -Dm644 install/net.greinerpetter.mousecurve.desktop -t "$pkgdir/usr/share/applications"
   install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
-  install -dm755 "$user"/{default,graphical-session}.target.wants
+  install -dm755 "$system/paths.target.wants" "$user"/{default,graphical-session}.target.wants
+  ln -s ../mousecurve-seat.path "$system/paths.target.wants/"
   ln -s ../mousecurve.service ../mousecurve.path "$user/default.target.wants/"
   ln -s ../mousecurve.service "$user/graphical-session.target.wants/"
-  install -dm755 "$system/paths.target.wants"
-  ln -s ../mousecurve-seat.path "$system/paths.target.wants/"
-  install -Dm644 install/completions/mousecurvectl.bash "$pkgdir/usr/share/bash-completion/completions/mousecurvectl"
-  install -Dm644 install/completions/_mousecurvectl -t "$pkgdir/usr/share/zsh/site-functions"
-  install -Dm644 install/completions/mousecurvectl.fish -t "$pkgdir/usr/share/fish/vendor_completions.d"
 }

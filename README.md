@@ -74,7 +74,7 @@ To remove it: `sudo dnf remove mousecurve`.
 
 ### After installing
 
-Mice that are already plugged in get the curve right away. Log out and back in once, so your session also re-applies the curve whenever the settings file changes.
+Mice that are already plugged in get the curve right away. Log out and back in once, so your session also re-applies the curve whenever the settings file changes. If several people use the computer, restart it once, so the curve follows whoever is using it.
 
 Turn off your desktop's own pointer acceleration (a flat profile), or the two stack up. On GNOME, the app offers to do it for you.
 

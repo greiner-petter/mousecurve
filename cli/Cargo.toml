@@ -15,7 +15,6 @@ path = "src/main.rs"
 mousecurve-core.workspace = true
 anyhow.workspace = true
 clap.workspace = true
-clap_complete.workspace = true
 nix = { workspace = true, features = ["signal"] }
 serde_json.workspace = true
 

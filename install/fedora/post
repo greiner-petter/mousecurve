@@ -1,0 +1,7 @@
+#!/bin/sh
+# $1 is 1 on install and 2 on upgrade; attach-all replaces the program on mice already attached.
+systemctl daemon-reload || :
+systemctl --global enable mousecurve.service mousecurve.path || :
+systemctl enable --now mousecurve-seat.path || :
+udevadm control --reload || :
+/usr/lib/udev/mousecurve-engine attach-all || :

@@ -26,7 +26,6 @@ bytemuck = { version = "1", features = ["derive", "min_const_generics"] }
 cc = "1"
 nix = "0.32"
 clap = { version = "4", features = ["derive"] }
-clap_complete = "4"
 gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
 adw = { package = "libadwaita", version = "0.9", features = ["v1_7"] }
 pangocairo = "0.22"

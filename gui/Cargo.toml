@@ -41,9 +41,6 @@ assets = [
     ["../install/mousecurve.service", "usr/lib/systemd/user/", "644"],
     ["../install/mousecurve.path", "usr/lib/systemd/user/", "644"],
     ["../install/net.greinerpetter.mousecurve.desktop", "usr/share/applications/", "644"],
-    ["../install/completions/mousecurvectl.bash", "usr/share/bash-completion/completions/mousecurvectl", "644"],
-    ["../install/completions/_mousecurvectl", "usr/share/zsh/vendor-completions/", "644"],
-    ["../install/completions/mousecurvectl.fish", "usr/share/fish/vendor_completions.d/", "644"],
 ]
 
 # Fedora: cargo build --release && cargo generate-rpm -p gui, then sudo dnf install ./target/generate-rpm/mousecurve-*.rpm
@@ -64,23 +61,6 @@ assets = [
     { source = "../install/mousecurve.path", dest = "/usr/lib/systemd/user/mousecurve.path", mode = "644" },
     { source = "../install/net.greinerpetter.mousecurve.desktop", dest = "/usr/share/applications/net.greinerpetter.mousecurve.desktop", mode = "644" },
     { source = "../LICENSE", dest = "/usr/share/licenses/mousecurve/LICENSE", mode = "644", doc = true },
-    { source = "../install/completions/mousecurvectl.bash", dest = "/usr/share/bash-completion/completions/mousecurvectl", mode = "644" },
-    { source = "../install/completions/_mousecurvectl", dest = "/usr/share/zsh/site-functions/_mousecurvectl", mode = "644" },
-    { source = "../install/completions/mousecurvectl.fish", dest = "/usr/share/fish/vendor_completions.d/mousecurvectl.fish", mode = "644" },
 ]
-# $1 is 1 on install and 2 on upgrade; attach-all replaces the program on mice already attached.
-post_install_script = """
-systemctl daemon-reload || :
-systemctl --global enable mousecurve.service mousecurve.path || :
-systemctl enable --now mousecurve-seat.path || :
-udevadm control --reload || :
-/usr/lib/udev/mousecurve-engine attach-all || :
-"""
-# $1 is 0 on removal and 1 when an upgrade replaces the package.
-pre_uninstall_script = """
-if [ "$1" -eq 0 ]; then
-    systemctl disable --now mousecurve-seat.path || :
-    systemctl --global disable mousecurve.service mousecurve.path || :
-    /usr/lib/udev/mousecurve-engine detach-all || :
-fi
-"""
+post_install_script = "../install/fedora/post"
+pre_uninstall_script = "../install/fedora/preun"
