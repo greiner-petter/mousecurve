@@ -3,6 +3,7 @@ mod profiles;
 use super::desktop::{self, Desktop};
 use super::editor::{Editor, SHADOW};
 use super::graph::Graph;
+use super::info;
 use super::link;
 use super::mice::Mice;
 use adw::prelude::*;
@@ -17,8 +18,13 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const SAVE_DELAY: Duration = Duration::from_millis(250);
-const NARROW_WIDTH_SP: f64 = 860.0;
-const WIDE_CONTENT: i32 = 1080;
+const NARROW_WIDTH_SP: f64 = 900.0;
+const SMALLEST_WIDTH_SP: f64 = 520.0;
+const WIDE_CONTENT: i32 = 1240;
+const EDITOR_WIDTH: i32 = 450;
+const PAGE_MARGIN: i32 = 12;
+const WIDE_GRAPH_HEIGHT: i32 = 380;
+const NARROW_GRAPH_HEIGHT: i32 = 260;
 const NARROW_CONTENT: i32 = 560;
 
 const WIDE: &str = "wide";
@@ -102,9 +108,9 @@ impl Window {
                 window: adw::ApplicationWindow::builder()
                     .application(application)
                     .title("mousecurve")
-                    .default_width(1040)
+                    .default_width(1100)
                     .default_height(760)
-                    .width_request(360)
+                    .width_request(400)
                     .height_request(480)
                     .build(),
                 toasts: adw::ToastOverlay::new(),
@@ -118,7 +124,7 @@ impl Window {
                     .css_classes(["flat"])
                     .build(),
                 switch: gtk::Switch::new(),
-                switch_label: gtk::Label::new(None),
+                switch_label: gtk::Label::new(Some("Acceleration")),
                 layouts: adw::MultiLayoutView::new(),
                 graph: Graph::new(Rc::clone(&config), Rc::clone(&axis), point_moved),
                 editor: Editor::new(Rc::clone(&config), axis, changed),
@@ -177,6 +183,8 @@ impl Window {
         let switch = gtk::Box::builder().spacing(9).margin_start(6).build();
         switch.append(&self.switch);
         switch.append(&self.switch_label);
+        let switch_info = info::button("When off, every mouse moves as if mousecurve were not there.");
+        switch.append(&switch_info);
 
         let header = adw::HeaderBar::new();
         header.pack_start(&switch);
@@ -204,15 +212,24 @@ impl Window {
             self.window.add_css_class("devel");
         }
 
-        let narrow = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
-            adw::BreakpointConditionLengthType::MaxWidth,
-            NARROW_WIDTH_SP,
-            adw::LengthUnit::Sp,
-        ));
-        narrow.add_setter(&self.layouts, "layout-name", Some(&NARROW.to_value()));
-        self.window.add_breakpoint(narrow);
+        let below = |width| {
+            let breakpoint = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+                adw::BreakpointConditionLengthType::MaxWidth,
+                width,
+                adw::LengthUnit::Sp,
+            ));
+            breakpoint.add_setter(&self.layouts, "layout-name", Some(&NARROW.to_value()));
+            breakpoint
+        };
+        self.window.add_breakpoint(below(NARROW_WIDTH_SP));
+        let smallest = below(SMALLEST_WIDTH_SP);
+        smallest.add_setter(&self.switch_label, "label", Some(&"Accel".to_value()));
+        smallest.add_setter(&switch_info, "visible", Some(&false.to_value()));
+        self.window.add_breakpoint(smallest);
+        self.graph.set_height(WIDE_GRAPH_HEIGHT);
         self.layouts.connect_layout_name_notify(weak!(self, |window, layouts| {
-            window.editor.show_sliders(layouts.layout_name().as_deref() != Some(NARROW));
+            let narrow = layouts.layout_name().as_deref() == Some(NARROW);
+            window.graph.set_height(if narrow { NARROW_GRAPH_HEIGHT } else { WIDE_GRAPH_HEIGHT });
         }));
 
         self.banner.connect_button_clicked(weak!(self, |window, _| {
@@ -335,7 +352,6 @@ impl Window {
         self.switch.set_active(active);
         self.switch.set_sensitive(readable);
         self.profile_button.set_sensitive(readable);
-        self.switch_label.set_label(if active { "On" } else { "Off" });
         self.layouts.set_sensitive(readable);
         self.graph.redraw();
     }
@@ -640,10 +656,10 @@ fn scroller(content: &impl IsA<gtk::Widget>, width: i32) -> gtk::ScrolledWindow 
         .maximum_size(width)
         .tightening_threshold(width)
         .child(content)
-        .margin_top(12)
+        .margin_top(PAGE_MARGIN)
         .margin_bottom(24)
-        .margin_start(12)
-        .margin_end(12)
+        .margin_start(PAGE_MARGIN)
+        .margin_end(PAGE_MARGIN)
         .build();
     gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build()
 }
@@ -657,10 +673,14 @@ fn column(slots: &[&str]) -> gtk::Box {
 }
 
 fn wide_layout() -> adw::Layout {
-    let sides = gtk::Box::builder().homogeneous(true).build();
-    for slots in [&[GRAPH, MICE] as &[&str], &[EDITOR]] {
-        sides.append(&scroller(&column(slots), WIDE_CONTENT / 2));
-    }
+    let left = scroller(&column(&[GRAPH, MICE]), WIDE_CONTENT);
+    left.set_hexpand(true);
+    let right = scroller(&column(&[EDITOR]), EDITOR_WIDTH);
+    right.set_hexpand(false);
+    right.set_width_request(EDITOR_WIDTH + 2 * PAGE_MARGIN);
+    let sides = gtk::Box::builder().build();
+    sides.append(&left);
+    sides.append(&right);
     let clamp =
         adw::Clamp::builder().maximum_size(WIDE_CONTENT).tightening_threshold(WIDE_CONTENT).child(&sides).build();
     let layout = adw::Layout::new(&clamp);

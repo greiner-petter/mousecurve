@@ -2,6 +2,7 @@ use super::fields::{
     CurveField, Field, Section, cap_fields, cap_sensitivity_used, cap_speed_used, curve_fields, has_cap, sections,
     sensitivity,
 };
+use super::info;
 use super::points::{Change, Points, speed_bounds};
 use adw::prelude::*;
 use mousecurve_core::accel::{AccelArgs, Axis, CapMode, Mode, Profile, Vec2};
@@ -204,7 +205,6 @@ pub struct Editor {
     linked: Rc<Cell<bool>>,
     link: gtk::DrawingArea,
     tiles: Vec<(Mode, gtk::ToggleButton)>,
-    description: gtk::Label,
     settings: adw::PreferencesGroup,
     curve_fields: Vec<CurveField>,
     cap: adw::ComboRow,
@@ -238,17 +238,16 @@ impl Editor {
 
         let linked = Rc::new(Cell::new(true));
         let link = link_icon(Rc::clone(&linked));
-        let axes = adw::ToggleGroup::builder().valign(gtk::Align::Center).build();
+        let axes = adw::ToggleGroup::builder().homogeneous(true).build();
         axes.add(adw::Toggle::builder().name(HORIZONTAL).label("Horizontal").build());
         axes.add(adw::Toggle::builder().name(LINKED).child(&link).tooltip("One curve for both directions").build());
         axes.add(adw::Toggle::builder().name(VERTICAL).label("Vertical").build());
 
         let (tiles, tile_grid) = Self::tiles();
-        let description = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["dim-label"]).build();
-        let choices = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(9).build();
+        let choices = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(12).build();
+        choices.append(&axes);
         choices.append(&tile_grid);
-        choices.append(&description);
-        let curve = adw::PreferencesGroup::builder().title("Curve").header_suffix(&axes).build();
+        let curve = adw::PreferencesGroup::builder().title("Curve").build();
         curve.add(&choices);
 
         let settings = adw::PreferencesGroup::new();
@@ -258,9 +257,9 @@ impl Editor {
         }
         let cap = adw::ComboRow::builder()
             .title("Cap by")
-            .tooltip_text("Limits the curve by sensitivity, by speed, or both.")
             .model(&gtk::StringList::new(&CAPS.map(|(_, label)| label)))
             .build();
+        cap.add_suffix(&info::button("Limits the curve by sensitivity, by speed, or both."));
         settings.add(&cap);
         let cap_fields = cap_fields();
         for cap in &cap_fields {
@@ -271,11 +270,12 @@ impl Editor {
         applies_to.add(adw::Toggle::builder().name(SENSITIVITY).label("Sensitivity").build());
         let gain = adw::Toggle::builder().name(GAIN).label("Gain").build();
         applies_to.add(gain.clone());
-        let applies_to_row = adw::ActionRow::builder()
-            .title("Applies to")
-            .tooltip_text("Gain is how much the pointer speeds up when your hand does. Shaping it feels smoother.")
-            .build();
+        let applies_to_row = adw::ActionRow::builder().title("Applies to").build();
         applies_to_row.add_suffix(&applies_to);
+        applies_to_row.add_suffix(&info::button(
+            "Whether the curve shapes sensitivity itself, or how much the pointer speeds up when your hand does. \
+             The second feels smoother.",
+        ));
         settings.add(&applies_to_row);
 
         let more = adw::ActionRow::builder().title("More Settings").activatable(true).build();
@@ -284,10 +284,19 @@ impl Editor {
         more_group.add(&more);
 
         let sections = sections();
-        let section_groups: Vec<&gtk::Widget> = sections.iter().map(|section| section.group.upcast_ref()).collect();
-        let more_page = adw::ToolbarView::builder().content(&page(&section_groups)).build();
-        let header = adw::HeaderBar::builder().show_start_title_buttons(false).show_end_title_buttons(false).build();
-        more_page.add_top_bar(&header);
+        let back = gtk::Button::builder()
+            .icon_name("go-previous-symbolic")
+            .tooltip_text("Back")
+            .action_name("navigation.pop")
+            .css_classes(["flat"])
+            .build();
+        let heading = gtk::Box::builder().spacing(6).build();
+        heading.append(&back);
+        heading.append(&gtk::Label::builder().label("More Settings").css_classes(["title-4"]).build());
+        let more_page = page(&[heading.upcast_ref()]);
+        for section in &sections {
+            more_page.append(&section.group);
+        }
 
         let main = page(&[
             sensitivity_group.upcast_ref(),
@@ -296,7 +305,7 @@ impl Editor {
             points.group.upcast_ref(),
             more_group.upcast_ref(),
         ]);
-        let pages = adw::NavigationView::builder().vhomogeneous(false).build();
+        let pages = adw::NavigationView::builder().vhomogeneous(false).animate_transitions(false).build();
         pages.add(&adw::NavigationPage::new(&main, "Curve"));
         pages.add(&adw::NavigationPage::with_tag(&more_page, "More Settings", MORE));
 
@@ -311,7 +320,6 @@ impl Editor {
             linked,
             link,
             tiles,
-            description,
             settings,
             curve_fields,
             cap,
@@ -333,15 +341,20 @@ impl Editor {
             .row_spacing(6)
             .build();
         let mut tiles: Vec<(Mode, gtk::ToggleButton)> = Vec::new();
-        for (mode, label, _) in MODES {
+        for (mode, label, description) in MODES {
             let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
             content.append(&mode_thumbnail(mode));
             content.append(&gtk::Label::builder().label(label).css_classes(["caption-heading"]).build());
             let tile = gtk::ToggleButton::builder().child(&content).build();
             tile.set_group(tiles.first().map(|(_, first)| first));
-            grid.append(&tile);
+            let corner = info::button(description);
+            corner.set_halign(gtk::Align::End);
+            corner.set_valign(gtk::Align::Start);
+            let overlay = gtk::Overlay::builder().child(&tile).build();
+            overlay.add_overlay(&corner);
+            grid.append(&overlay);
             // The grid's own cells would be a second stop for the keyboard before each button.
-            if let Some(cell) = tile.parent() {
+            if let Some(cell) = overlay.parent() {
                 cell.set_focusable(false);
             }
             tiles.push((mode, tile));
@@ -351,15 +364,6 @@ impl Editor {
 
     pub fn widget(&self) -> &adw::NavigationView {
         &self.pages
-    }
-
-    /// Narrow windows have room only for the numbers.
-    pub fn show_sliders(&self, visible: bool) {
-        let curve = self.curve_fields.iter().map(|curve| &curve.field.row);
-        let profile = self.sections.iter().flat_map(|section| &section.fields).chain([&self.sensitivity]);
-        for row in curve.chain(profile.map(|field| &field.row)) {
-            row.show_slider(visible);
-        }
     }
 
     fn profile(&self) -> std::cell::Ref<'_, Profile> {
@@ -486,8 +490,6 @@ impl Editor {
                 if chosen { thumbnail.add_css_class("accent") } else { thumbnail.remove_css_class("accent") }
             }
         }
-        let description = MODES.iter().find(|(mode, ..)| *mode == args.mode).map_or("", |(.., text)| text);
-        self.description.set_label(description);
 
         self.settings.set_visible(args.mode != Mode::NoAccel);
         for curve in &self.curve_fields {

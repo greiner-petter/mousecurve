@@ -1,27 +1,20 @@
+use super::info;
 use adw::prelude::*;
 use gtk::accessible::Property;
 use gtk::glib;
-
-const SLIDER_WIDTH: i32 = 110;
 
 #[derive(Clone, Copy)]
 pub struct Spec {
     pub title: &'static str,
     pub info: &'static str,
     pub range: (f64, f64),
-    /// The values people usually want; the number beside it reaches the whole range.
-    pub slider: Option<(f64, f64)>,
     pub step: f64,
     pub digits: u32,
 }
 
 impl Spec {
     pub const fn new(title: &'static str, info: &'static str, range: (f64, f64), step: f64, digits: u32) -> Self {
-        Self { title, info, range, slider: None, step, digits }
-    }
-
-    pub const fn slider(self, low: f64, high: f64) -> Self {
-        Self { slider: Some((low, high)), ..self }
+        Self { title, info, range, step, digits }
     }
 
     fn format(&self, value: f64) -> String {
@@ -97,13 +90,12 @@ impl Number {
 
 pub struct NumberRow {
     pub row: adw::ActionRow,
-    slider: Option<gtk::Scale>,
     number: Number,
 }
 
 impl NumberRow {
     pub fn new(spec: Spec, default: f64) -> Self {
-        let row = adw::ActionRow::builder().title(spec.title).tooltip_text(spec.info).build();
+        let row = adw::ActionRow::builder().title(spec.title).build();
         let number = Number::new(spec);
         let spin = &number.spin;
         let reset = reset_button(&spec.format(default));
@@ -111,36 +103,14 @@ impl NumberRow {
         let target = spin.clone();
         reset.connect_clicked(move |_| target.set_value(default));
         spin.connect_value_changed(move |spin| reset.set_visible(!spec.same(spin.value(), default)));
-        let slider = spec.slider.map(|(low, high)| {
-            let slider = gtk::Scale::with_range(gtk::Orientation::Horizontal, low, high, spec.step);
-            slider.set_width_request(SLIDER_WIDTH);
-            slider.set_valign(gtk::Align::Center);
-            slider.update_property(&[Property::Label(spec.title), Property::Description(spec.info)]);
-            ignore_scrolling(&slider);
-            let target = spin.clone();
-            slider.connect_value_changed(move |slider| {
-                if !spec.same(slider.value(), target.value().clamp(low, high)) {
-                    target.set_value(spec.round(slider.value()));
-                }
-            });
-            row.add_suffix(&slider);
-            let shown = slider.clone();
-            spin.connect_value_changed(move |spin| shown.set_value(spin.value()));
-            slider
-        });
         row.add_suffix(spin);
+        row.add_suffix(&info::button(spec.info));
         row.set_activatable_widget(Some(spin));
-        Self { row, slider, number }
+        Self { row, number }
     }
 
     pub fn show(&self, value: f64) {
         self.number.show(value);
-    }
-
-    pub fn show_slider(&self, visible: bool) {
-        if let Some(slider) = &self.slider {
-            slider.set_visible(visible);
-        }
     }
 
     pub fn connect_changed(&self, changed: impl Fn(f64) + 'static) {

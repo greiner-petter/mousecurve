@@ -1,4 +1,5 @@
 use super::controls::{NumberRow, Spec};
+use super::info;
 use adw::prelude::*;
 use mousecurve_core::config::{Config, MouseIdentity, MouseSettings};
 use mousecurve_core::status::{MouseState, MouseStatus, Status};
@@ -63,7 +64,10 @@ fn describe(mouse: Option<&MouseStatus>, status: &Status) -> String {
 impl Mice {
     pub fn new(config: Rc<RefCell<Config>>, changed: Rc<dyn Fn()>) -> Rc<Self> {
         Rc::new(Self {
-            group: adw::PreferencesGroup::builder().title("Mice").build(),
+            group: adw::PreferencesGroup::builder()
+                .title("Mice")
+                .header_suffix(&info::button("Switch a mouse off to leave it as your desktop sets it."))
+                .build(),
             config,
             changed,
             refreshing: Cell::new(false),

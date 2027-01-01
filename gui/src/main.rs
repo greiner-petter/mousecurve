@@ -12,6 +12,7 @@ mod desktop;
 mod editor;
 mod fields;
 mod graph;
+mod info;
 mod link;
 mod mice;
 mod points;

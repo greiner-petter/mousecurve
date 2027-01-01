@@ -44,7 +44,6 @@ impl View {
 
 const SAMPLES: u32 = 320;
 const DEFAULT_SPEED_RANGE: f64 = 40.0;
-const HEIGHT: i32 = 250;
 const MARGIN_LEFT: f64 = 46.0;
 const MARGIN_RIGHT: f64 = 18.0;
 const MARGIN_TOP: f64 = 10.0;
@@ -194,7 +193,6 @@ impl Graph {
             views.add(adw::Toggle::builder().name(name).label(label).tooltip(tooltip).build());
         }
         let area = gtk::DrawingArea::builder()
-            .content_height(HEIGHT)
             .hexpand(true)
             .accessible_role(gtk::AccessibleRole::Img)
             .css_classes(["accent"])
@@ -312,6 +310,10 @@ impl Graph {
         let low = index.checked_sub(1).map_or(gap / 2.0, |before| points[before][0] + gap);
         let high = points.get(index + 1).map_or(plot.range.speed, |after| after[0] - gap);
         (low, high)
+    }
+
+    pub fn set_height(&self, height: i32) {
+        self.area.set_content_height(height);
     }
 
     pub fn widget(&self) -> &gtk::Box {
