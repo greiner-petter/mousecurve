@@ -57,6 +57,10 @@ impl MouseIdentity {
         format!("{:04x}:{:04x}", self.vendor, self.product)
     }
 
+    pub fn title(&self) -> String {
+        if self.name.is_empty() { format!("Mouse {}", self.id()) } else { self.name.clone() }
+    }
+
     /// The kernel program knows a mouse only by its vendor and product; the name is for people.
     pub fn same_model(&self, other: &Self) -> bool {
         (self.vendor, self.product) == (other.vendor, other.product)

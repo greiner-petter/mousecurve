@@ -83,8 +83,8 @@ impl Mice {
     }
 
     fn row(self: &Rc<Self>, identity: MouseIdentity) -> Row {
-        let title = if identity.name.is_empty() { format!("Mouse {}", identity.id()) } else { identity.name.clone() };
-        let row = adw::ExpanderRow::builder().use_markup(false).title(title).tooltip_text(identity.id()).build();
+        let row =
+            adw::ExpanderRow::builder().use_markup(false).title(identity.title()).tooltip_text(identity.id()).build();
         let warning = gtk::Image::builder().icon_name("dialog-warning-symbolic").css_classes(["warning"]).build();
         row.add_prefix(&warning);
         let enabled = gtk::Switch::builder().valign(gtk::Align::Center).tooltip_text("Accelerate This Mouse").build();

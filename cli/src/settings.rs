@@ -32,13 +32,15 @@ fn send_saved() -> anyhow::Result<usize> {
     let _lock = config::lock(&folder)?;
     let config = Config::load(&folder)?;
     let applied = send(&config);
-    config.create_missing(&folder)?;
+    if let Err(error) = config.create_missing(&folder) {
+        eprintln!("warning: {error:#}");
+    }
     applied
 }
 
 pub fn apply(notify: bool) -> anyhow::Result<()> {
     let applied = send_saved();
-    if notify && let Err(error) = notify::show_new() {
+    if notify && let Err(error) = notify::show_new(applied.as_ref().err()) {
         eprintln!("warning: no notification: {error:#}");
     }
     match applied? {

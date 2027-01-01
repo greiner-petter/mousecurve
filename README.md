@@ -134,7 +134,7 @@ A misspelled or unknown setting is an error that names the file and line, rather
 ## Troubleshooting
 
 - `mousecurvectl status` says what is wrong: no HID-BPF in the kernel, no mouse attached, a mouse that failed and why, or a problem with the settings file.
-- You also get a notification when you connect a mouse, when acceleration or a mouse is switched on or off, and when a problem appears. It shows what the engine does, not only what the settings say.
+- You also get a notification when you connect a mouse, when you switch acceleration, a mouse or the profile, and when a problem appears or is solved. It shows what the engine does, not only what the settings say. Editing a curve, logging in and unplugging a mouse stay quiet.
 - If a mouse is missing or failed, reconnect it, or attach every mouse from scratch and read the output:
 
   ```sh

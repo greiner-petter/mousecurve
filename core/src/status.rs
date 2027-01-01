@@ -55,6 +55,11 @@ pub struct Status {
     /// The problem in a few words, if it stops every mouse and the user can do something about it.
     #[serde(skip)]
     pub summary: Option<String>,
+    #[serde(skip)]
+    pub profiles: Vec<String>,
+    /// The profile in use has no curve, so there is nothing to accelerate with.
+    #[serde(skip)]
+    pub flat: bool,
 }
 
 fn summarize(error: &anyhow::Error) -> String {
@@ -87,6 +92,8 @@ impl Status {
             }
         };
         let profile = config_problem.is_none().then(|| config.profiles.name().to_owned());
+        let profiles = config.profiles.iter().map(|(name, _)| name.to_owned()).collect();
+        let flat = profile.is_some() && !config.profiles.current().has_curve();
         let active = applied.as_ref().ok().map(|applied| applied.active);
         let expected = Applied::from(&config);
         let (state, problem) = if config_problem.is_some() {
@@ -124,7 +131,7 @@ impl Status {
                 MouseStatus { mouse, state }
             })
             .collect();
-        Self { state, active, profile, mice, problem, summary }
+        Self { state, active, profile, mice, problem, summary, profiles, flat }
     }
 
     pub fn reachable(&self) -> bool {

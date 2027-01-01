@@ -150,6 +150,10 @@ impl Profile {
         self.speed.whole = false;
     }
 
+    pub fn has_curve(&self) -> bool {
+        self.curve_axes().iter().any(|&axis| self.args(axis).mode != Mode::NoAccel)
+    }
+
     pub fn curve_axes(&self) -> &'static [Axis] {
         if self.speed.whole { &[Axis::X] } else { &[Axis::X, Axis::Y] }
     }
