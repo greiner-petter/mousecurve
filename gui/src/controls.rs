@@ -62,13 +62,6 @@ impl Number {
             .build();
         spin.update_property(&[Property::Label(spec.title), Property::Description(spec.info)]);
         ignore_scrolling(&spin);
-        // Stepping adds float noise, like 1.5 - 0.1 - 0.1 = 1.2999999999999998, which would end up in the file.
-        spin.connect_value_changed(move |spin| {
-            let rounded = spec.round(spin.value());
-            if rounded != spin.value() {
-                spin.set_value(rounded);
-            }
-        });
         Self { spin, spec }
     }
 
@@ -84,7 +77,10 @@ impl Number {
     }
 
     pub fn connect_changed(&self, changed: impl Fn(f64) + 'static) {
-        self.spin.connect_value_changed(move |spin| changed(spin.value()));
+        let spec = self.spec;
+        // Stepping adds float noise, like 1.5 - 0.1 - 0.1 = 1.2999999999999998, which would end up in the file.
+        // The spin button ignores a correction that small.
+        self.spin.connect_value_changed(move |spin| changed(spec.round(spin.value())));
     }
 }
 
