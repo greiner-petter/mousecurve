@@ -1,4 +1,4 @@
-use mousecurve_core::accel::{AccelArgs, CapMode, Mode, Profile, SpeedArgs};
+use mousecurve_core::accel::{AccelArgs, Axis, CapMode, Mode, Profile, SpeedArgs};
 use mousecurve_core::config::{BadFile, Config, MouseIdentity, MouseSettings};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -123,6 +123,41 @@ fn separate_curves_are_horizontal_and_vertical() {
     assert!(text.contains("[vertical]\ntype = \"off\"\n"));
     assert_eq!(round_trip(&config), config);
     assert!(load(&[(DEFAULT, "[curve]\ntype = \"off\"\n[vertical]\ntype = \"off\"\n")]).is_err());
+}
+
+#[test]
+fn linking_uses_one_curve_and_keeps_the_other() {
+    let curve = |mode| AccelArgs { mode, ..AccelArgs::default() };
+    let separate = Profile {
+        speed: SpeedArgs { whole: false, ..SpeedArgs::default() },
+        accel_x: curve(Mode::Jump),
+        accel_y: curve(Mode::NoAccel),
+        ..Profile::default()
+    };
+    for (from, table, mode) in [(Axis::X, "horizontal", Mode::Jump), (Axis::Y, "vertical", Mode::NoAccel)] {
+        let mut profile = separate.clone();
+        profile.link(from);
+        assert_eq!(profile.curve_axes(), [Axis::X]);
+        assert_eq!(profile.accel_x.mode, mode);
+
+        let config = with_profile(profile);
+        assert!(text(&config, DEFAULT).starts_with(&format!("linked = \"{table}\"\n")));
+        let mut loaded = round_trip(&config);
+        assert_eq!(loaded, config);
+        loaded.profiles.current_mut().unlink();
+        assert_eq!(loaded.profiles.current(), &separate);
+    }
+    for curves in ["", "[curve]\ntype = \"off\"\n"] {
+        assert!(load(&[(DEFAULT, &format!("linked = \"vertical\"\n{curves}"))]).is_err());
+    }
+}
+
+#[test]
+fn curves_start_out_the_same_when_they_are_first_separated() {
+    let curve = AccelArgs { mode: Mode::Jump, ..AccelArgs::default() };
+    let mut profile = Profile { accel_x: curve.clone(), ..Profile::default() };
+    profile.unlink();
+    assert_eq!((&profile.accel_x, &profile.accel_y), (&curve, &curve));
 }
 
 #[test]

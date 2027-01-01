@@ -99,6 +99,7 @@ impl Random {
                     * self.pick(&[1.0, -1.0]),
                 accel_x: self.curve(),
                 accel_y: self.curve(),
+                linked_from: None,
                 speed: SpeedArgs {
                     whole: self.flag(),
                     lp_norm: self.sometimes(2.0, 0.1, highest_norm),

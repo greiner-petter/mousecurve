@@ -27,9 +27,11 @@ pub enum CapMode {
     Output,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Axis {
+    #[serde(rename = "horizontal")]
     X,
+    #[serde(rename = "vertical")]
     Y,
 }
 
@@ -96,8 +98,12 @@ pub struct Profile {
     pub domain_weights: Vec2,
     #[default(Vec2::ONE)]
     pub range_weights: Vec2,
+    /// The curve of both directions while they are linked.
     pub accel_x: AccelArgs,
     pub accel_y: AccelArgs,
+    /// Whose curve the linked one is; `accel_y` then keeps the curve of the other direction.
+    /// None while they are separate, and if they never were.
+    pub linked_from: Option<Axis>,
     pub speed: SpeedArgs,
     #[default(1.0)]
     pub sensitivity: f64,
@@ -119,6 +125,29 @@ impl Profile {
             Axis::X => &self.accel_x,
             Axis::Y => &self.accel_y,
         }
+    }
+
+    pub fn link(&mut self, from: Axis) {
+        if self.speed.whole {
+            return;
+        }
+        if from == Axis::Y {
+            std::mem::swap(&mut self.accel_x, &mut self.accel_y);
+        }
+        self.linked_from = Some(from);
+        self.speed.whole = true;
+    }
+
+    pub fn unlink(&mut self) {
+        if !self.speed.whole {
+            return;
+        }
+        match self.linked_from.take() {
+            Some(Axis::X) => {}
+            Some(Axis::Y) => std::mem::swap(&mut self.accel_x, &mut self.accel_y),
+            None => self.accel_y = self.accel_x.clone(),
+        }
+        self.speed.whole = false;
     }
 
     pub fn curve_axes(&self) -> &'static [Axis] {

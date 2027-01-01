@@ -102,7 +102,11 @@ pub fn validate_profile(p: &Profile) -> anyhow::Result<()> {
         .curve_axes()
         .iter()
         .flat_map(|&axis| {
-            let table = if p.speed.whole { "curve" } else { axis.table() };
+            let table = match p.linked_from {
+                _ if !p.speed.whole => axis.table(),
+                Some(from) => from.table(),
+                None => "curve",
+            };
             curve_problems(p.args(axis)).into_iter().map(move |problem| format!("{table}: {problem}"))
         })
         .collect();

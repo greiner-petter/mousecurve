@@ -1,5 +1,5 @@
 use super::{Imported, MouseIdentity, MouseSettings, Source, validate_profile};
-use crate::accel::{AccelArgs, CapMode, Mode, Profile, SpeedArgs, Vec2};
+use crate::accel::{AccelArgs, Axis, CapMode, Mode, Profile, SpeedArgs, Vec2};
 use anyhow::{Context, bail};
 use serde_json::Value;
 
@@ -70,13 +70,16 @@ fn convert(raw: &Value) -> anyhow::Result<Profile> {
     let none = Value::Null;
     let speed = raw.get("Input speed calculation parameters").unwrap_or(&none);
     let curve_at = |key| curve(raw.get(key).unwrap_or(&none));
+    let whole = flag(speed, "Whole/combined accel (set false for 'by component' mode)", d.speed.whole);
+    let accel_y = curve_at("Vertical accel parameters")?;
     Ok(Profile {
         domain_weights: vector(raw, "Stretches domain for horizontal vs vertical inputs", d.domain_weights),
         range_weights: vector(raw, "Stretches accel range for horizontal vs vertical inputs", d.range_weights),
         accel_x: curve_at("Whole or horizontal accel parameters")?,
-        accel_y: curve_at("Vertical accel parameters")?,
+        linked_from: (whole && accel_y.mode != Mode::NoAccel).then_some(Axis::X),
+        accel_y,
         speed: SpeedArgs {
-            whole: flag(speed, "Whole/combined accel (set false for 'by component' mode)", d.speed.whole),
+            whole,
             lp_norm: number(speed, "lpNorm", d.speed.lp_norm),
             input_smooth_halflife: number(
                 speed,

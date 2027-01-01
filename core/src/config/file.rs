@@ -1,7 +1,7 @@
 use super::profiles::DEFAULT_NAME;
 use super::{Config, MouseIdentity, MouseSettings, Profiles};
-use crate::accel::{AccelArgs, CapMode, Mode, Profile};
-use anyhow::{Context, bail};
+use crate::accel::{AccelArgs, Axis, CapMode, Mode, Profile};
+use anyhow::{Context, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -177,6 +177,9 @@ fn unless_default<T: Default + PartialEq>(table: T) -> Option<T> {
 pub struct ProfileFile {
     #[serde(skip_serializing_if = "Option::is_none")]
     sensitivity: Option<f64>,
+    /// The direction whose curve both use.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    linked: Option<Axis>,
     #[serde(skip_serializing_if = "Option::is_none")]
     curve: Option<Curve>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -196,13 +199,20 @@ pub struct ProfileFile {
 impl ProfileFile {
     pub fn read(profile: &Profile) -> Self {
         let default = Profile::default();
-        let separate = !profile.speed.whole;
-        let linked = Curve::read(&profile.accel_x);
+        let first = Curve::read(&profile.accel_x);
+        let second = Curve::read(&profile.accel_y);
+        let linked = profile.linked_from.filter(|_| profile.speed.whole);
+        let (curve, horizontal, vertical) = match linked {
+            None if profile.speed.whole => ((first != Curve::Off(Off {})).then_some(first), None, None),
+            None | Some(Axis::X) => (None, Some(first), Some(second)),
+            Some(Axis::Y) => (None, Some(second), Some(first)),
+        };
         Self {
             sensitivity: changed(&profile.sensitivity, &default.sensitivity),
-            curve: (!separate && linked != Curve::Off(Off {})).then_some(linked),
-            horizontal: separate.then(|| Curve::read(&profile.accel_x)),
-            vertical: separate.then(|| Curve::read(&profile.accel_y)),
+            linked,
+            curve,
+            horizontal,
+            vertical,
             direction: unless_default(Direction::read(profile, &default)),
             smoothing: unless_default(Smoothing::read(profile, &default)),
             speed_limits: unless_default(SpeedLimits::read(profile, &default)),
@@ -220,11 +230,17 @@ impl ProfileFile {
             (Some(_), Some(_), _) | (Some(_), _, Some(_)) => {
                 bail!("has both curve and horizontal or vertical; use curve, or horizontal and vertical")
             }
-            (curve, None, None) => profile.accel_x = curve.clone().unwrap_or_else(off).args(),
+            (curve, None, None) => {
+                ensure!(self.linked.is_none(), "linked needs horizontal and vertical curves");
+                profile.accel_x = curve.clone().unwrap_or_else(off).args();
+            }
             (None, horizontal, vertical) => {
                 profile.speed.whole = false;
                 profile.accel_x = horizontal.clone().unwrap_or_else(off).args();
                 profile.accel_y = vertical.clone().unwrap_or_else(off).args();
+                if let Some(axis) = self.linked {
+                    profile.link(axis);
+                }
             }
         }
         self.direction.as_ref().inspect(|table| table.write(&mut profile));

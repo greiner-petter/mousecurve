@@ -1,5 +1,5 @@
 use mousecurve_core::accel::Profile;
-use mousecurve_core::accel::{CapMode, Mode};
+use mousecurve_core::accel::{Axis, CapMode, Mode};
 use mousecurve_core::config::{Config, MouseSettings};
 
 struct Imported {
@@ -104,6 +104,7 @@ fn imports_raw_accel_settings() {
     assert_eq!(profile.accel_y.mode, Mode::Lookup);
     assert_eq!(profile.accel_y.cap_mode, CapMode::InputOutput);
     assert_eq!(profile.accel_y.lookup_points, vec![[1.1, 1.0], [10.0, 1.5]]);
+    assert_eq!(profile.linked_from, Some(Axis::X));
     assert_eq!(profile.sensitivity, 1.2);
     assert_eq!(profile.rotation_degrees, 2.0);
     let mouse = &imported.mice[0];
