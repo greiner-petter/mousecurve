@@ -1,11 +1,9 @@
-use super::controls::{Spec, info, spin_row};
+use super::controls::{NumberRow, Spec};
 use adw::prelude::*;
 use mousecurve_core::config::{Config, MouseIdentity, MouseSettings};
-use mousecurve_core::engine::Mouse;
-use std::cell::RefCell;
+use mousecurve_core::status::{MouseState, MouseStatus, Status};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
-
-type Save = Rc<dyn Fn()>;
 
 const DPI: Spec = Spec::new(
     "DPI",
@@ -16,95 +14,124 @@ const DPI: Spec = Spec::new(
 );
 const POLLING_RATE: Spec = Spec::new("Polling Rate", "Reports per second; 0 measures it.", (0.0, 8_000.0), 125.0, 0);
 
-struct Entry {
+struct Row {
     identity: MouseIdentity,
-    connected: bool,
+    row: adw::ExpanderRow,
+    warning: gtk::Image,
+    enabled: gtk::Switch,
+    dpi: NumberRow,
+    polling_rate: NumberRow,
 }
 
-fn entries(settings: &Config, connected: &[Mouse]) -> Vec<Entry> {
-    let connected = connected.iter().map(|mouse| (&mouse.identity, true));
-    let configured = settings.mice.iter().map(|mouse| (&mouse.identity, false));
-    let mut entries: Vec<Entry> = Vec::new();
-    for (identity, connected) in connected.chain(configured) {
-        if !entries.iter().any(|entry| entry.identity.same_model(identity)) {
-            entries.push(Entry { identity: identity.clone(), connected });
+pub struct Mice {
+    pub group: adw::PreferencesGroup,
+    config: Rc<RefCell<Config>>,
+    changed: Rc<dyn Fn()>,
+    refreshing: Cell<bool>,
+    rows: RefCell<Vec<Row>>,
+}
+
+/// The mice that are here, then those that only have settings. Mice of one model share one entry.
+fn entries(config: &Config, status: &Status) -> Vec<(MouseIdentity, Option<MouseStatus>)> {
+    let mut entries: Vec<(MouseIdentity, Option<MouseStatus>)> = Vec::new();
+    for mouse in &status.mice {
+        match entries.iter_mut().find(|(identity, _)| identity.same_model(&mouse.mouse.identity)) {
+            Some((_, entry)) if mouse.state == MouseState::Failed => *entry = Some(mouse.clone()),
+            Some(_) => {}
+            None => entries.push((mouse.mouse.identity.clone(), Some(mouse.clone()))),
+        }
+    }
+    for mouse in &config.mice {
+        if !entries.iter().any(|(identity, _)| mouse.matches(identity)) {
+            entries.push((mouse.identity.clone(), None));
         }
     }
     entries
 }
 
-fn mouse_row(entry: Entry, settings: &Rc<RefCell<Config>>, save: &Save) -> adw::ExpanderRow {
-    let identity = entry.identity;
-    let current = settings.borrow().mouse(&identity).cloned();
-    let title = if identity.name.is_empty() {
-        format!("Mouse {:04x}:{:04x}", identity.vendor, identity.product)
-    } else {
-        identity.name.clone()
-    };
-    let state = if entry.connected { "Connected" } else { "Not connected" };
-    let row = adw::ExpanderRow::builder()
-        .title(&title)
-        .subtitle(format!("{state} · {:04x}:{:04x}", identity.vendor, identity.product))
-        .show_enable_switch(true)
-        .enable_expansion(current.as_ref().is_none_or(|mouse| mouse.enabled))
-        .build();
-    let current = current.unwrap_or_default();
-    let dpi = spin_row(&DPI, 0.0);
-    dpi.set_value(f64::from(current.dpi));
-    let rate = spin_row(&POLLING_RATE, 0.0);
-    rate.set_value(f64::from(current.polling_rate));
-    row.add_row(&dpi);
-    row.add_row(&rate);
-
-    let identity = Rc::new(identity);
-    let edit = {
-        let settings = Rc::clone(settings);
-        let save = Rc::clone(save);
-        Rc::new(move |change: &dyn Fn(&mut MouseSettings)| {
-            change(settings.borrow_mut().mouse_mut(&identity));
-            save();
-        })
-    };
-    let on_enable = Rc::clone(&edit);
-    row.connect_enable_expansion_notify(move |row| {
-        let enabled = row.enables_expansion();
-        on_enable(&|mouse| mouse.enabled = enabled);
-    });
-    let on_dpi = Rc::clone(&edit);
-    dpi.connect_value_notify(move |row| on_dpi(&|mouse| mouse.dpi = row.value() as u32));
-    rate.connect_value_notify(move |row| edit(&|mouse| mouse.polling_rate = row.value() as u32));
-    row
+fn describe(mouse: Option<&MouseStatus>, status: &Status) -> String {
+    let Some(mouse) = mouse else { return "Not connected".to_owned() };
+    match mouse.state {
+        MouseState::Failed => format!("Not working: {}", mouse.mouse.problem.as_deref().unwrap_or("unknown reason")),
+        _ if status.active.is_none() => "Connected".to_owned(),
+        MouseState::Accelerated => "Accelerated".to_owned(),
+        MouseState::PassedThrough => "Acceleration is off".to_owned(),
+        MouseState::Disabled => "Left as your desktop sets it".to_owned(),
+    }
 }
 
-pub fn present(parent: &impl IsA<gtk::Widget>, settings: Rc<RefCell<Config>>, connected: &[Mouse], save: Save) {
-    let group = adw::PreferencesGroup::builder()
-        .title("Mice")
-        .header_suffix(&info("Switch a mouse off to leave it as your desktop sets it."))
-        .build();
-    let list = entries(&settings.borrow(), connected);
-    if list.is_empty() {
-        group.set_description(Some("No mice have mousecurve attached"));
+impl Mice {
+    pub fn new(config: Rc<RefCell<Config>>, changed: Rc<dyn Fn()>) -> Rc<Self> {
+        Rc::new(Self {
+            group: adw::PreferencesGroup::builder().title("Mice").build(),
+            config,
+            changed,
+            refreshing: Cell::new(false),
+            rows: RefCell::default(),
+        })
     }
-    for entry in list {
-        group.add(&mouse_row(entry, &settings, &save));
+
+    fn edit(&self, identity: &MouseIdentity, change: impl FnOnce(&mut MouseSettings)) {
+        if !self.refreshing.get() {
+            change(self.config.borrow_mut().mouse_mut(identity));
+            (self.changed)();
+        }
     }
-    let clamp = adw::Clamp::builder()
-        .child(&group)
-        .width_request(360)
-        .margin_top(12)
-        .margin_bottom(24)
-        .margin_start(12)
-        .margin_end(12)
-        .build();
-    // A preferences page's scrolled window asks for almost no height, so the
-    // dialog would start small and scroll; this one asks for its content.
-    let scroller = gtk::ScrolledWindow::builder()
-        .child(&clamp)
-        .hscrollbar_policy(gtk::PolicyType::Never)
-        .propagate_natural_height(true)
-        .build();
-    let view = adw::ToolbarView::builder().content(&scroller).build();
-    view.add_top_bar(&adw::HeaderBar::new());
-    let dialog = adw::Dialog::builder().title("Devices").child(&view).follows_content_size(true).build();
-    dialog.present(Some(parent));
+
+    fn row(self: &Rc<Self>, identity: MouseIdentity) -> Row {
+        let title = if identity.name.is_empty() { format!("Mouse {}", identity.id()) } else { identity.name.clone() };
+        let row = adw::ExpanderRow::builder().use_markup(false).title(title).tooltip_text(identity.id()).build();
+        let warning = gtk::Image::builder().icon_name("dialog-warning-symbolic").css_classes(["warning"]).build();
+        row.add_prefix(&warning);
+        let enabled = gtk::Switch::builder().valign(gtk::Align::Center).tooltip_text("Accelerate This Mouse").build();
+        row.add_suffix(&enabled);
+        let (dpi, polling_rate) = (NumberRow::new(DPI, 0.0), NumberRow::new(POLLING_RATE, 0.0));
+        row.add_row(&dpi.row);
+        row.add_row(&polling_rate.row);
+
+        let model = identity.clone();
+        enabled.connect_active_notify(weak!(self, |mice, switch| {
+            mice.edit(&model, |mouse| mouse.enabled = switch.is_active());
+        }));
+        let model = identity.clone();
+        dpi.connect_changed(weak!(self, |mice, dpi| {
+            mice.edit(&model, |mouse| mouse.dpi = dpi as u32);
+        }));
+        let model = identity.clone();
+        polling_rate.connect_changed(weak!(self, |mice, rate| {
+            mice.edit(&model, |mouse| mouse.polling_rate = rate as u32);
+        }));
+        Row { identity, row, warning, enabled, dpi, polling_rate }
+    }
+
+    pub fn show(self: &Rc<Self>, status: &Status) {
+        let entries = entries(&self.config.borrow(), status);
+        self.group.set_description(entries.is_empty().then_some("No mouse is connected"));
+        self.refreshing.set(true);
+        let mut rows = self.rows.borrow_mut();
+        if !rows.iter().map(|row| &row.identity).eq(entries.iter().map(|(identity, _)| identity)) {
+            let mut before = std::mem::take(&mut *rows);
+            for row in &before {
+                self.group.remove(&row.row);
+            }
+            for (identity, _) in &entries {
+                let row = match before.iter().position(|row| row.identity == *identity) {
+                    Some(index) => before.swap_remove(index),
+                    None => self.row(identity.clone()),
+                };
+                self.group.add(&row.row);
+                rows.push(row);
+            }
+        }
+        for (row, (identity, mouse)) in rows.iter().zip(&entries) {
+            let settings = self.config.borrow().mouse(identity).cloned().unwrap_or_default();
+            let failed = mouse.as_ref().is_some_and(|mouse| mouse.state == MouseState::Failed);
+            row.row.set_subtitle(&describe(mouse.as_ref(), status));
+            row.warning.set_visible(failed && settings.enabled);
+            row.enabled.set_active(settings.enabled);
+            row.dpi.show(f64::from(settings.dpi));
+            row.polling_rate.show(f64::from(settings.polling_rate));
+        }
+        self.refreshing.set(false);
+    }
 }

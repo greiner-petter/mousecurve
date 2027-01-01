@@ -1,13 +1,13 @@
 use super::desktop::{self, Desktop};
-use super::editor::Editor;
+use super::editor::{Editor, SHADOW};
 use super::graph::Graph;
 use super::link;
-use super::mice;
+use super::mice::Mice;
 use adw::prelude::*;
 use gtk::{gio, glib};
-use mousecurve_core::accel::Profile;
-use mousecurve_core::config::{self, BadFile, Config, Profiles, Source, validate_profile};
-use mousecurve_core::engine::{self, Mouse};
+use mousecurve_core::accel::{Axis, Profile};
+use mousecurve_core::config::{self, BadFile, Config, Profiles, validate_profile};
+use mousecurve_core::engine;
 use mousecurve_core::status::Status;
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
@@ -15,8 +15,15 @@ use std::rc::Rc;
 use std::time::Duration;
 
 const SAVE_DELAY: Duration = Duration::from_millis(250);
-const NARROW_WIDTH_SP: f64 = 800.0;
-const SIDEBAR_WIDTH: i32 = 390;
+const NARROW_WIDTH_SP: f64 = 860.0;
+const WIDE_CONTENT: i32 = 1080;
+const NARROW_CONTENT: i32 = 560;
+
+const WIDE: &str = "wide";
+const NARROW: &str = "narrow";
+const GRAPH: &str = "graph";
+const MICE: &str = "mice";
+const EDITOR: &str = "editor";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum BannerAction {
@@ -25,7 +32,7 @@ enum BannerAction {
     ShowFileProblem,
 }
 
-const EDITING_ACTIONS: [&str; 4] = ["reset-profile", "devices", "import-rawaccel", "import-yeetmouse"];
+const EDITING_ACTIONS: [&str; 2] = ["reset-profile", "import"];
 
 #[derive(Clone)]
 struct FileProblem {
@@ -51,8 +58,12 @@ pub struct Window {
     desktop: Desktop,
     desktop_accelerates: Cell<bool>,
     kernel_driver: Cell<Option<&'static str>>,
+    switch: gtk::Switch,
+    switch_label: gtk::Label,
+    layouts: adw::MultiLayoutView,
     graph: Rc<Graph>,
     editor: Rc<Editor>,
+    mice: Rc<Mice>,
     monitors: RefCell<Vec<gio::FileMonitor>>,
 }
 
@@ -72,17 +83,25 @@ impl Window {
                     window.profile_edited();
                 }
             });
-            let switched = weak.clone();
-            let active_changed = Rc::new(move |active| {
-                if let Some(window) = switched.upgrade() {
-                    window.set_active(active);
+            let moved = weak.clone();
+            let point_moved = move |index, speed, sensitivity| {
+                if let Some(window) = moved.upgrade() {
+                    window.editor.move_point(index, speed, sensitivity);
+                }
+            };
+            let mice = weak.clone();
+            let mice_changed = Rc::new(move || {
+                if let Some(window) = mice.upgrade() {
+                    window.write();
+                    window.show_status();
                 }
             });
+            let axis = Rc::new(Cell::new(Axis::X));
             Window {
                 window: adw::ApplicationWindow::builder()
                     .application(application)
                     .title("mousecurve")
-                    .default_width(1100)
+                    .default_width(1040)
                     .default_height(760)
                     .width_request(360)
                     .height_request(480)
@@ -91,8 +110,12 @@ impl Window {
                 banner: adw::Banner::new(""),
                 banner_action: Cell::new(BannerAction::None),
                 folder,
-                graph: Graph::new(Rc::clone(&config)),
-                editor: Editor::new(Rc::clone(&config), changed, active_changed),
+                switch: gtk::Switch::new(),
+                switch_label: gtk::Label::new(None),
+                layouts: adw::MultiLayoutView::new(),
+                graph: Graph::new(Rc::clone(&config), Rc::clone(&axis), point_moved),
+                editor: Editor::new(Rc::clone(&config), axis, changed),
+                mice: Mice::new(Rc::clone(&config), mice_changed),
                 config,
                 saved,
                 pending_save: RefCell::new(None),
@@ -129,15 +152,11 @@ impl Window {
     }
 
     fn build(self: &Rc<Self>, application: &adw::Application) {
-        let curve = gio::Menu::new();
-        curve.append(Some("Import from _Raw Accel…"), Some("win.import-rawaccel"));
-        curve.append(Some("Import from _YeetMouse…"), Some("win.import-yeetmouse"));
-        curve.append(Some("_Reset to Defaults"), Some("win.reset-profile"));
         let app = gio::Menu::new();
-        app.append(Some("_Devices"), Some("win.devices"));
+        app.append(Some("_Import Settings…"), Some("win.import"));
         app.append(Some("_About mousecurve"), Some("win.about"));
         let primary = gio::Menu::new();
-        primary.append_section(None, &curve);
+        primary.append(Some("_Reset to Defaults"), Some("win.reset-profile"));
         primary.append_section(None, &app);
         let primary_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
@@ -146,18 +165,32 @@ impl Window {
             .primary(true)
             .build();
 
+        self.switch.set_valign(gtk::Align::Center);
+        self.switch.set_tooltip_text(Some("Accelerate Your Mice"));
+        self.switch.connect_active_notify(weak!(self, |window, switch| {
+            window.set_active(switch.is_active());
+        }));
+        let switch = gtk::Box::builder().spacing(9).margin_start(6).build();
+        switch.append(&self.switch);
+        switch.append(&self.switch_label);
+
         let header = adw::HeaderBar::new();
+        header.pack_start(&switch);
         header.pack_end(&primary_button);
 
-        let editor = self.editor.widget();
-        editor.set_width_request(SIDEBAR_WIDTH);
-        editor.set_hexpand(false);
-        let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        content.append(self.graph.widget());
-        content.append(editor);
-        self.toasts.set_child(Some(&content));
+        self.layouts.add_layout(wide_layout());
+        self.layouts.add_layout(narrow_layout());
+        self.layouts.set_child(GRAPH, self.graph.widget());
+        self.layouts.set_child(MICE, &self.mice.group);
+        for widget in [self.graph.widget().upcast_ref::<gtk::Widget>(), self.mice.group.upcast_ref()] {
+            widget.set_margin_start(SHADOW);
+            widget.set_margin_end(SHADOW);
+        }
+        self.graph.widget().set_margin_top(SHADOW);
+        self.layouts.set_child(EDITOR, self.editor.widget());
+        self.toasts.set_child(Some(&self.layouts));
 
-        let toolbar = adw::ToolbarView::builder().top_bar_style(adw::ToolbarStyle::Raised).build();
+        let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
         toolbar.add_top_bar(&self.banner);
         toolbar.set_content(Some(&self.toasts));
@@ -171,21 +204,11 @@ impl Window {
             NARROW_WIDTH_SP,
             adw::LengthUnit::Sp,
         ));
-        narrow.add_setter(editor, "width-request", Some(&(-1i32).to_value()));
-        narrow.add_setter(editor, "hexpand", Some(&true.to_value()));
-        let stacked = content.clone();
-        narrow.connect_apply(weak!(self, |window, _| {
-            stacked.remove(window.graph.widget());
-            window.graph.set_stacked(true);
-            window.editor.set_header(Some(window.graph.widget().upcast_ref()));
-        }));
-        let side_by_side = content.clone();
-        narrow.connect_unapply(weak!(self, |window, _| {
-            window.editor.set_header(None);
-            window.graph.set_stacked(false);
-            side_by_side.prepend(window.graph.widget());
-        }));
+        narrow.add_setter(&self.layouts, "layout-name", Some(&NARROW.to_value()));
         self.window.add_breakpoint(narrow);
+        self.layouts.connect_layout_name_notify(weak!(self, |window, layouts| {
+            window.editor.show_sliders(layouts.layout_name().as_deref() != Some(NARROW));
+        }));
 
         self.banner.connect_button_clicked(weak!(self, |window, _| {
             window.banner_clicked();
@@ -199,12 +222,8 @@ impl Window {
         });
 
         self.add_action("reset-profile", |window| window.reset_profile());
-        self.add_action("devices", |window| window.show_mice());
-        self.add_action("import-rawaccel", |window| {
-            glib::spawn_future_local(async move { window.import(Source::RawAccel).await });
-        });
-        self.add_action("import-yeetmouse", |window| {
-            glib::spawn_future_local(async move { window.import(Source::YeetMouse).await });
+        self.add_action("import", |window| {
+            glib::spawn_future_local(async move { window.import().await });
         });
         self.add_action("about", |window| window.show_about());
         application.set_accels_for_action("window.close", &["<Ctrl>w"]);
@@ -301,14 +320,16 @@ impl Window {
         self.config.borrow_mut().active = active;
         self.show_active();
         self.write();
+        self.show_status();
     }
 
     fn show_active(&self) {
         let active = self.config.borrow().active;
         let readable = self.file_problem.borrow().is_none();
-        self.editor.set_active(active);
-        self.editor.widget().set_sensitive(readable);
-        self.graph.widget().set_sensitive(active && readable);
+        self.switch.set_active(active);
+        self.switch.set_sensitive(readable);
+        self.switch_label.set_label(if active { "On" } else { "Off" });
+        self.layouts.set_sensitive(readable);
         self.graph.redraw();
     }
 
@@ -414,6 +435,7 @@ impl Window {
         *self.config.borrow_mut() = config;
         self.set_file_problem(None);
         self.show_curve();
+        self.show_mice();
     }
 
     fn show_file_problem(self: &Rc<Self>) {
@@ -490,6 +512,17 @@ impl Window {
         }
     }
 
+    fn show_mice(&self) {
+        if let Some(status) = self.status.borrow().as_ref() {
+            self.mice.show(status);
+        }
+    }
+
+    /// Without waiting for the next look at the engine.
+    fn show_status(&self) {
+        self.status_changed(&Status::read());
+    }
+
     fn status_changed(&self, status: &Status) {
         let engine = |status: &Status| {
             (status.reachable(), status.mice.iter().map(|entry| entry.mouse.clone()).collect::<Vec<_>>())
@@ -502,6 +535,7 @@ impl Window {
                 self.apply(&self.saved.borrow().clone());
             }
         }
+        self.show_mice();
         self.update_banner();
     }
 
@@ -557,42 +591,18 @@ impl Window {
         }
     }
 
-    fn show_mice(self: Rc<Self>) {
-        let connected: Vec<Mouse> = self
-            .status
-            .borrow()
-            .iter()
-            .flat_map(|status| &status.mice)
-            .map(|entry| entry.mouse.clone())
-            .filter(Mouse::works)
-            .collect();
-        let weak = Rc::downgrade(&self);
-        mice::present(
-            &self.window,
-            Rc::clone(&self.config),
-            &connected,
-            Rc::new(move || {
-                if let Some(window) = weak.upgrade() {
-                    window.write();
-                }
-            }),
-        );
-    }
-
-    async fn import(self: Rc<Self>, source: Source) {
+    async fn import(self: Rc<Self>) {
         let filter = gtk::FileFilter::new();
-        filter.set_name(Some(source.file_name()));
-        filter.add_suffix(source.file_name().rsplit('.').next().unwrap_or_default());
+        filter.set_name(Some("settings.json, yeetmouse.conf"));
+        filter.add_suffix("json");
+        filter.add_suffix("conf");
         let filters = gio::ListStore::new::<gtk::FileFilter>();
         filters.append(&filter);
         let dialog = gtk::FileDialog::builder()
-            .title(format!("Import from {}", source.name()))
+            .title("Import from Raw Accel or YeetMouse")
             .modal(true)
             .filters(&filters)
             .build();
-        if source == Source::YeetMouse {
-            dialog.set_initial_file(Some(&gio::File::for_path("/etc/yeetmouse.conf")));
-        }
         let Ok(file) = dialog.open_future(Some(&self.window)).await else { return };
         let mut imported = self.savable();
         let summary = file
@@ -628,6 +638,7 @@ impl Window {
     fn replace_settings(self: &Rc<Self>, config: &Config) {
         self.config.borrow_mut().mice = config.mice.clone();
         self.replace_profiles(config.profiles.clone());
+        self.show_mice();
     }
 
     fn show_about(self: Rc<Self>) {
@@ -640,6 +651,45 @@ impl Window {
             .build();
         about.present(Some(&self.window));
     }
+}
+
+fn scroller(content: &impl IsA<gtk::Widget>, width: i32) -> gtk::ScrolledWindow {
+    let clamp = adw::Clamp::builder()
+        .maximum_size(width)
+        .tightening_threshold(width)
+        .child(content)
+        .margin_top(12)
+        .margin_bottom(24)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).child(&clamp).build()
+}
+
+fn column(slots: &[&str]) -> gtk::Box {
+    let column = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(18).build();
+    for slot in slots {
+        column.append(&adw::LayoutSlot::new(slot));
+    }
+    column
+}
+
+fn wide_layout() -> adw::Layout {
+    let sides = gtk::Box::builder().homogeneous(true).build();
+    for slots in [&[GRAPH, MICE] as &[&str], &[EDITOR]] {
+        sides.append(&scroller(&column(slots), WIDE_CONTENT / 2));
+    }
+    let clamp =
+        adw::Clamp::builder().maximum_size(WIDE_CONTENT).tightening_threshold(WIDE_CONTENT).child(&sides).build();
+    let layout = adw::Layout::new(&clamp);
+    layout.set_name(Some(WIDE));
+    layout
+}
+
+fn narrow_layout() -> adw::Layout {
+    let layout = adw::Layout::new(&scroller(&column(&[GRAPH, EDITOR, MICE]), NARROW_CONTENT));
+    layout.set_name(Some(NARROW));
+    layout
 }
 
 fn plain_toast(message: &str) -> adw::Toast {

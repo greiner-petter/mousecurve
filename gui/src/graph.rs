@@ -1,89 +1,67 @@
 use gtk::cairo::Context;
 use gtk::glib;
 use gtk::prelude::*;
-use mousecurve_core::accel::{Axis, CurvePoint, Profile, sample_curve};
+use mousecurve_core::accel::{AccelArgs, Axis, CurvePoint, Mode, Profile, sample_curve};
 use mousecurve_core::config::Config;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use super::fields::cap_speed_used;
+
+type PointMoved = Box<dyn Fn(usize, f64, f64)>;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum View {
+enum View {
     Sensitivity,
-    Velocity,
+    OutputSpeed,
     Gain,
 }
 
 impl View {
-    const ALL: [(View, &str, &str); 3] = [
-        (View::Sensitivity, "Sensitivity", "How much each movement is multiplied"),
-        (View::Velocity, "Output Speed", "How fast the pointer moves for a given hand speed"),
-        (View::Gain, "Gain", "How much the pointer speeds up when your hand speeds up"),
+    const ALL: [(View, &str, &str, &str); 3] = [
+        (View::Sensitivity, "sensitivity", "Sensitivity", "How much each movement is multiplied"),
+        (View::OutputSpeed, "output-speed", "Output Speed", "How fast the pointer moves for a given hand speed"),
+        (View::Gain, "gain", "Gain", "How much the pointer speeds up when your hand speeds up"),
     ];
-
-    fn name(self) -> &'static str {
-        match self {
-            View::Sensitivity => "sensitivity",
-            View::Velocity => "velocity",
-            View::Gain => "gain",
-        }
-    }
-
-    fn label(self) -> &'static str {
-        View::ALL.iter().find(|(view, ..)| *view == self).map_or("", |(_, label, _)| label)
-    }
 
     fn value(self, point: &CurvePoint) -> f64 {
         match self {
             View::Sensitivity => point.sensitivity,
-            View::Velocity => point.output_speed,
+            View::OutputSpeed => point.output_speed,
             View::Gain => point.gain,
+        }
+    }
+
+    fn format(self, value: f64) -> String {
+        match self {
+            View::Sensitivity => format!("{value:.2}×"),
+            View::OutputSpeed => format!("{value:.1}"),
+            View::Gain => format!("{value:.2}"),
         }
     }
 }
 
 const SAMPLES: u32 = 320;
 const DEFAULT_SPEED_RANGE: f64 = 40.0;
-const MARGIN_LEFT: f64 = 40.0;
-const MARGIN_BOTTOM: f64 = 44.0;
-const MARGIN_TOP: f64 = 8.0;
+const HEIGHT: i32 = 250;
+const MARGIN_LEFT: f64 = 46.0;
 const MARGIN_RIGHT: f64 = 18.0;
-/// Teal and orange stay apart for colorblind eyes.
-const HORIZONTAL_COLOR: (f64, f64, f64) = (0.0, 0.659, 0.533);
-const VERTICAL_COLOR: (f64, f64, f64) = (0.906, 0.4, 0.141);
-const SIDE_BY_SIDE_HEIGHT: i32 = 220;
-const STACKED_ASPECT: f64 = 0.8;
+const MARGIN_TOP: f64 = 10.0;
+const MARGIN_BOTTOM: f64 = 24.0;
+const POINT_RADIUS: f64 = 5.5;
+const POINT_REACH: f64 = 16.0;
+const GRAY: (f64, f64, f64) = (0.55, 0.55, 0.55);
 const DOT_FOLLOW: Duration = Duration::from_millis(30);
 const DOT_LINGER: Duration = Duration::from_millis(700);
 const DOT_FADE: Duration = Duration::from_millis(400);
-const ZOOM_STEP: f64 = 1.15;
-const MIN_SPAN: f64 = 0.01;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Viewport {
-    x0: f64,
-    x1: f64,
-    y0: f64,
-    y1: f64,
-}
-
-impl Viewport {
-    fn zoomed(self, factor: f64, x: f64, y: f64) -> Self {
-        let scale = |low: f64, high: f64, at: f64| {
-            let span = ((high - low) * factor).max(MIN_SPAN);
-            let low = (at - (at - low) * span / (high - low)).max(0.0);
-            (low, low + span)
-        };
-        let (x0, x1) = scale(self.x0, self.x1, x);
-        let (y0, y1) = scale(self.y0, self.y1, y);
-        Self { x0, x1, y0, y1 }
-    }
-
-    fn panned(self, dx: f64, dy: f64) -> Self {
-        let dx = dx.max(-self.x0);
-        let dy = dy.max(-self.y0);
-        Self { x0: self.x0 + dx, x1: self.x1 + dx, y0: self.y0 + dy, y1: self.y1 + dy }
-    }
+struct Range {
+    speed: f64,
+    low: f64,
+    high: f64,
+    step: f64,
 }
 
 struct LiveDot {
@@ -94,61 +72,57 @@ struct LiveDot {
 }
 
 pub struct Graph {
-    root: gtk::Box,
+    card: gtk::Box,
     area: gtk::DrawingArea,
-    reset_zoom: gtk::Button,
     value: gtk::Label,
-    detail: gtk::Label,
-    reading: Cell<Option<f64>>,
     config: Rc<RefCell<Config>>,
+    axis: Rc<Cell<Axis>>,
     view: Cell<View>,
-    speed_range: Cell<f64>,
-    manual: Cell<Option<Viewport>>,
-    drag_start: Cell<Option<Viewport>>,
-    pointer: Cell<(f64, f64)>,
+    /// The speed under the pointer.
+    reading: Cell<Option<f64>>,
+    /// A lookup point on the move, and the range from before it moved.
+    dragged: Cell<Option<(usize, Range)>>,
+    point_moved: PointMoved,
     dot: RefCell<Option<LiveDot>>,
+    /// Grows with the live speed until the mouse rests.
+    live_range: Cell<f64>,
     ticking: Cell<bool>,
-    stacked: Cell<bool>,
 }
 
 struct Plot {
-    left: f64,
-    top: f64,
     width: f64,
     height: f64,
-    viewport: Viewport,
+    range: Range,
 }
 
 impl Plot {
-    fn new(width: f64, height: f64, viewport: Viewport) -> Self {
+    fn new(area: &gtk::DrawingArea, range: Range) -> Self {
         Self {
-            left: MARGIN_LEFT,
-            top: MARGIN_TOP,
-            width: (width - MARGIN_LEFT - MARGIN_RIGHT).max(1.0),
-            height: (height - MARGIN_TOP - MARGIN_BOTTOM).max(1.0),
-            viewport,
+            width: (f64::from(area.width()) - MARGIN_LEFT - MARGIN_RIGHT).max(1.0),
+            height: (f64::from(area.height()) - MARGIN_TOP - MARGIN_BOTTOM).max(1.0),
+            range,
         }
     }
 
-    fn point(&self, x: f64, y: f64) -> (f64, f64) {
-        let v = self.viewport;
-        (
-            self.left + (x - v.x0) / (v.x1 - v.x0) * self.width,
-            self.top + self.height - (y - v.y0) / (v.y1 - v.y0) * self.height,
-        )
+    fn bottom(&self) -> f64 {
+        MARGIN_TOP + self.height
     }
 
-    fn value_at(&self, px: f64, py: f64) -> (f64, f64) {
-        let v = self.viewport;
-        (
-            v.x0 + (px - self.left) / self.width * (v.x1 - v.x0),
-            v.y0 + (self.top + self.height - py) / self.height * (v.y1 - v.y0),
-        )
+    fn x(&self, speed: f64) -> f64 {
+        MARGIN_LEFT + speed / self.range.speed * self.width
     }
 
-    fn units_per_pixel(&self) -> (f64, f64) {
-        let v = self.viewport;
-        ((v.x1 - v.x0) / self.width, (v.y1 - v.y0) / self.height)
+    fn y(&self, value: f64) -> f64 {
+        self.bottom() - (value - self.range.low) / (self.range.high - self.range.low) * self.height
+    }
+
+    fn speed(&self, x: f64) -> f64 {
+        ((x - MARGIN_LEFT) / self.width).clamp(0.0, 1.0) * self.range.speed
+    }
+
+    fn value(&self, y: f64) -> f64 {
+        let share = ((self.bottom() - y) / self.height).clamp(0.0, 1.0);
+        self.range.low + share * (self.range.high - self.range.low)
     }
 }
 
@@ -160,19 +134,18 @@ fn nice_ceiling(value: f64) -> f64 {
     [1.0, 2.0, 2.5, 5.0, 10.0].iter().map(|step| step * magnitude).find(|c| *c >= value).unwrap_or(value)
 }
 
-fn tick_step(span: f64) -> f64 {
-    nice_ceiling(span / 5.0)
-}
-
-fn ticks(low: f64, high: f64) -> impl Iterator<Item = f64> {
-    let step = tick_step(high - low);
-    let first = (low / step).ceil() as i64;
+fn ticks(low: f64, high: f64, step: f64) -> impl Iterator<Item = f64> {
+    let first = (low / step - 1e-9).ceil() as i64;
     let last = (high / step + 1e-9).floor() as i64;
     (first..=last).map(move |i| i as f64 * step)
 }
 
 fn format_tick(value: f64, step: f64) -> String {
-    let digits = if step >= 1.0 { 0 } else { (-step.log10()).ceil() as usize };
+    let whole = |digits: i32| {
+        let scaled = step * 10f64.powi(digits);
+        (scaled - scaled.round()).abs() < 1e-6
+    };
+    let digits = (0..6).find(|&digits| whole(digits)).unwrap_or(6) as usize;
     format!("{value:.digits$}")
 }
 
@@ -180,295 +153,272 @@ fn rgb(color: &gtk::gdk::RGBA) -> (f64, f64, f64) {
     (f64::from(color.red()), f64::from(color.green()), f64::from(color.blue()))
 }
 
-fn curve_color(axis: Axis, separate: bool, accent: (f64, f64, f64)) -> (f64, f64, f64) {
-    match (separate, axis) {
-        (false, _) => accent,
-        (true, Axis::X) => HORIZONTAL_COLOR,
-        (true, Axis::Y) => VERTICAL_COLOR,
+/// How far the speeds of a curve's settings reach.
+fn speed_reach(args: &AccelArgs) -> f64 {
+    let cap = if cap_speed_used(args) { args.cap.x } else { 0.0 };
+    match args.mode {
+        Mode::NoAccel => 0.0,
+        Mode::Classic => cap.max(args.input_offset * 2.0),
+        Mode::Natural => args.input_offset * 2.0,
+        Mode::Synchronous => args.sync_speed * 2.0,
+        Mode::Motivity => args.midpoint * 2.0,
+        Mode::Power => cap,
+        Mode::Jump => args.cap.x * 1.5,
+        Mode::Lookup => args.lookup_points.last().map_or(0.0, |point| point[0]),
+    }
+}
+
+fn args(profile: &Profile, axis: Axis) -> &AccelArgs {
+    match axis {
+        Axis::X => &profile.accel_x,
+        Axis::Y => &profile.accel_y,
+    }
+}
+
+/// What the graph shows of a curve's sensitivity: how strongly the curve counts, and the factor on top.
+fn scaling(profile: &Profile, axis: Axis) -> (f64, f64) {
+    match axis {
+        Axis::X => (profile.range_weights.x, profile.sensitivity),
+        Axis::Y => (profile.range_weights.y, profile.sensitivity * profile.yx_ratio),
     }
 }
 
 impl Graph {
-    fn profile(&self) -> std::cell::Ref<'_, Profile> {
-        std::cell::Ref::map(self.config.borrow(), |config| config.profiles.current())
-    }
-
-    pub fn new(config: Rc<RefCell<Config>>) -> Rc<Self> {
-        let area = gtk::DrawingArea::builder().content_height(SIDE_BY_SIDE_HEIGHT).hexpand(true).vexpand(true).build();
-        area.add_css_class("accent");
-        let switcher = adw::ToggleGroup::builder().valign(gtk::Align::Center).build();
-        for (view, label, tooltip) in View::ALL {
-            switcher.add(adw::Toggle::builder().name(view.name()).label(label).tooltip(tooltip).build());
+    pub fn new(
+        config: Rc<RefCell<Config>>,
+        axis: Rc<Cell<Axis>>,
+        point_moved: impl Fn(usize, f64, f64) + 'static,
+    ) -> Rc<Self> {
+        let views = adw::ToggleGroup::builder().halign(gtk::Align::Start).build();
+        for (_, name, label, tooltip) in View::ALL {
+            views.add(adw::Toggle::builder().name(name).label(label).tooltip(tooltip).build());
         }
-        switcher.set_active_name(Some(View::Sensitivity.name()));
-        let reset_zoom = gtk::Button::builder()
-            .label("Fit")
-            .tooltip_text("Fit the graph to the curve again")
-            .css_classes(["flat"])
-            .valign(gtk::Align::Center)
-            .visible(false)
+        let area = gtk::DrawingArea::builder()
+            .content_height(HEIGHT)
+            .hexpand(true)
+            .accessible_role(gtk::AccessibleRole::Img)
+            .css_classes(["accent"])
             .build();
+        area.update_property(&[gtk::accessible::Property::Label("The curve by hand speed")]);
+        let caption =
+            gtk::Label::builder().label("Hand speed, counts/ms").css_classes(["caption", "dim-label"]).build();
         let value = gtk::Label::builder()
-            .xalign(0.0)
             .hexpand(true)
+            .xalign(1.0)
             .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["title-4", "numeric"])
+            .css_classes(["caption", "numeric"])
             .build();
-        let detail = gtk::Label::builder()
-            .xalign(0.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .margin_start(12)
-            .margin_end(12)
-            .margin_bottom(4)
-            .css_classes(["caption", "dim-label", "numeric"])
-            .build();
-        let header = gtk::Box::builder().spacing(10).margin_top(10).margin_start(12).margin_end(12).build();
-        let controls = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
-        controls.append(&reset_zoom);
-        controls.append(&switcher);
-        header.append(&value);
-        header.append(&controls);
-        let card = gtk::Box::builder().orientation(gtk::Orientation::Vertical).css_classes(["card"]).build();
-        card.append(&header);
-        card.append(&detail);
-        card.append(&area);
-        let root = gtk::Box::builder()
+        let footer = gtk::Box::builder().spacing(12).margin_start(MARGIN_LEFT as i32).margin_end(18).build();
+        footer.append(&caption);
+        footer.append(&value);
+        let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
-            .hexpand(true)
+            .spacing(6)
             .margin_top(12)
             .margin_bottom(12)
-            .margin_start(12)
-            .margin_end(6)
             .build();
-        root.append(&card);
+        views.set_margin_start(12);
+        content.append(&views);
+        content.append(&area);
+        content.append(&footer);
+        let card = gtk::Box::builder().css_classes(["card"]).valign(gtk::Align::Start).build();
+        card.append(&content);
 
         let graph = Rc::new(Self {
-            root,
+            card,
             area,
-            reset_zoom,
             value,
-            detail,
-            reading: Cell::new(None),
             config,
+            axis,
             view: Cell::new(View::Sensitivity),
-            speed_range: Cell::new(DEFAULT_SPEED_RANGE),
-            manual: Cell::new(None),
-            drag_start: Cell::new(None),
-            pointer: Cell::new((0.0, 0.0)),
+            reading: Cell::new(None),
+            dragged: Cell::new(None),
+            point_moved: Box::new(point_moved),
             dot: RefCell::new(None),
+            live_range: Cell::new(0.0),
             ticking: Cell::new(false),
-            stacked: Cell::new(false),
         });
-
-        switcher.connect_active_name_notify(weak!(&graph, |graph, switcher| {
-            let name = switcher.active_name();
-            if let Some(&(view, ..)) = View::ALL.iter().find(|(view, ..)| Some(view.name()) == name.as_deref()) {
+        views.connect_active_name_notify(weak!(&graph, |graph, views| {
+            let chosen = views.active_name();
+            if let Some(&(view, ..)) = View::ALL.iter().find(|(_, name, ..)| Some(*name) == chosen.as_deref()) {
                 graph.view.set(view);
-                graph.fit();
-                graph.update_readout();
+                graph.redraw();
             }
         }));
-        graph.reset_zoom.connect_clicked(weak!(&graph, |graph, _| {
-            graph.fit();
-        }));
-        graph.connect_navigation();
-        graph.update_readout();
-
-        graph.area.connect_resize(weak!(&graph, |graph, area, width, _| {
-            let wanted =
-                if graph.stacked.get() { (f64::from(width) * STACKED_ASPECT) as i32 } else { SIDE_BY_SIDE_HEIGHT };
-            if area.content_height() != wanted {
-                let area = area.clone();
-                glib::idle_add_local_once(move || area.set_content_height(wanted));
-            }
-        }));
-        graph.area.set_draw_func(weak!(&graph, |graph, area, cr, width, height| {
-            graph.draw(area, cr, f64::from(width), f64::from(height));
+        graph.connect_pointer();
+        graph.area.set_draw_func(weak!(&graph, |graph, _, cr, _, _| {
+            graph.draw(cr);
         }));
         graph
     }
 
-    fn connect_navigation(self: &Rc<Self>) {
+    fn connect_pointer(self: &Rc<Self>) {
         let motion = gtk::EventControllerMotion::new();
         motion.connect_motion(weak!(self, |graph, _, x, y| {
-            graph.pointer.set((x, y));
+            if graph.dragged.get().is_none() {
+                graph.area.set_cursor_from_name(graph.point_at(x, y).map(|_| "grab"));
+                graph.read(Some(graph.plot().speed(x)));
+            }
+        }));
+        motion.connect_leave(weak!(self, |graph, _| {
+            if graph.dragged.get().is_none() {
+                graph.read(None);
+            }
         }));
         self.area.add_controller(motion);
 
-        let read = gtk::GestureDrag::new();
-        read.connect_drag_begin(weak!(self, |graph, _, x, _| {
-            graph.read_at(Some(x));
-        }));
-        let weak = Rc::downgrade(self);
-        read.connect_drag_update(move |gesture, dx, _| {
-            if let (Some(graph), Some((x, _))) = (weak.upgrade(), gesture.start_point()) {
-                graph.read_at(Some(x + dx));
+        let drag = gtk::GestureDrag::new();
+        drag.connect_drag_begin(weak!(self, |graph, gesture, x, y| {
+            let range = graph.range();
+            graph.dragged.set(graph.point_at(x, y).map(|index| (index, range)));
+            if graph.dragged.get().is_some() {
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+                graph.area.set_cursor_from_name(Some("grabbing"));
             }
-        });
-        read.connect_drag_end(weak!(self, |graph, _, _, _| {
-            graph.read_at(None);
         }));
-        self.area.add_controller(read);
-
-        let scroll = gtk::EventControllerScroll::new(
-            gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::KINETIC,
-        );
-        let weak = Rc::downgrade(self);
-        scroll.connect_scroll(move |_, _, dy| {
-            let Some(graph) = weak.upgrade() else { return glib::Propagation::Proceed };
-            let plot = graph.plot();
-            let (px, py) = graph.pointer.get();
-            let (x, y) = plot.value_at(px, py);
-            graph.set_manual(plot.viewport.zoomed(ZOOM_STEP.powf(dy), x, y));
-            glib::Propagation::Stop
-        });
-        self.area.add_controller(scroll);
-
-        let drag = gtk::GestureDrag::builder().button(gtk::gdk::BUTTON_SECONDARY).build();
-        drag.connect_drag_begin(weak!(self, |graph, _, _, _| {
-            graph.drag_start.set(Some(graph.plot().viewport));
-            graph.area.set_cursor_from_name(Some("grabbing"));
-        }));
-        drag.connect_drag_update(weak!(self, |graph, _, dx, dy| {
-            let Some(start) = graph.drag_start.get() else { return };
-            if dx.abs() < 2.0 && dy.abs() < 2.0 && graph.manual.get().is_none() {
-                return;
+        drag.connect_drag_update(weak!(self, |graph, gesture, dx, dy| {
+            if let Some((x, y)) = gesture.start_point() {
+                graph.drag_to(x + dx, y + dy);
             }
-            let (ux, uy) =
-                Plot::new(f64::from(graph.area.width()), f64::from(graph.area.height()), start).units_per_pixel();
-            graph.set_manual(start.panned(-dx * ux, dy * uy));
         }));
         drag.connect_drag_end(weak!(self, |graph, _, _, _| {
-            graph.drag_start.set(None);
-            graph.area.set_cursor_from_name(None);
+            if graph.dragged.take().is_some() {
+                graph.area.set_cursor_from_name(None);
+                graph.redraw();
+            }
         }));
         self.area.add_controller(drag);
+    }
 
-        let click = gtk::GestureClick::new();
-        let weak = Rc::downgrade(self);
-        click.connect_pressed(move |_, presses, _, _| {
-            if let (2, Some(graph)) = (presses, weak.upgrade()) {
-                graph.fit();
-            }
-        });
-        self.area.add_controller(click);
+    fn drag_to(&self, x: f64, y: f64) {
+        let Some((index, range)) = self.dragged.get() else { return };
+        let plot = Plot::new(&self.area, range);
+        let (low, high) = self.room(index, &plot);
+        let (speed, value) = (plot.speed(x).min(high).max(low), plot.value(y));
+        let shown = if self.view.get() == View::OutputSpeed { value / speed } else { value };
+        let (weight, factor) = scaling(&self.profile(), self.axis.get());
+        let sensitivity = (shown / factor - 1.0) / weight + 1.0;
+        if sensitivity.is_finite() {
+            self.reading.set(Some(speed));
+            (self.point_moved)(index, speed, sensitivity);
+        }
+    }
+
+    /// The speeds where a point does not touch its neighbors.
+    fn room(&self, index: usize, plot: &Plot) -> (f64, f64) {
+        let profile = self.profile();
+        let points = &args(&profile, self.axis.get()).lookup_points;
+        let gap = 2.0 * POINT_RADIUS / plot.width * plot.range.speed;
+        let low = index.checked_sub(1).map_or(gap / 2.0, |before| points[before][0] + gap);
+        let high = points.get(index + 1).map_or(plot.range.speed, |after| after[0] - gap);
+        (low, high)
     }
 
     pub fn widget(&self) -> &gtk::Box {
-        &self.root
+        &self.card
     }
 
-    pub fn set_stacked(&self, stacked: bool) {
-        self.stacked.set(stacked);
-        let margin = if stacked { 0 } else { 12 };
-        self.root.set_margin_top(margin);
-        self.root.set_margin_bottom(margin);
-        self.root.set_margin_start(margin);
-        self.root.set_margin_end(if stacked { 0 } else { 6 });
-        self.area.set_vexpand(!stacked);
-        if !stacked {
-            self.area.set_content_height(SIDE_BY_SIDE_HEIGHT);
-        }
-        self.area.queue_resize();
+    fn profile(&self) -> std::cell::Ref<'_, Profile> {
+        std::cell::Ref::map(self.config.borrow(), |config| config.profiles.current())
     }
 
     pub fn redraw(&self) {
         self.area.queue_draw();
-        self.update_readout();
+        self.update_value();
     }
 
-    fn read_at(&self, x: Option<f64>) {
-        let plot = self.plot();
-        let speed = x.map(|x| plot.value_at(x.clamp(plot.left, plot.left + plot.width), plot.top).0);
-        self.reading.set(speed);
-        self.redraw();
-    }
-
-    fn probe(&self) -> Option<(bool, f64)> {
-        if let Some(speed) = self.reading.get() {
-            return Some((false, speed));
+    fn read(&self, speed: Option<f64>) {
+        if self.reading.replace(speed) != speed {
+            self.redraw();
         }
-        self.dot.borrow().as_ref().map(|dot| (true, dot.shown))
     }
 
-    fn update_readout(&self) {
-        let view = self.view.get();
-        let Some((live, speed)) = self.probe() else {
-            self.value.set_label(view.label());
-            self.detail.set_label("Drag to read values · right-drag to move · scroll to zoom");
-            return;
-        };
+    fn probe(&self) -> Option<f64> {
+        self.reading.get().or_else(|| self.dot.borrow().as_ref().map(|dot| dot.shown))
+    }
+
+    fn value_at(&self, profile: &Profile, axis: Axis, speed: f64) -> Option<f64> {
+        let point = sample_curve(profile, axis, [speed]).into_iter().next()?;
+        Some(self.view.get().value(&point)).filter(|value| value.is_finite())
+    }
+
+    fn update_value(&self) {
         let profile = self.profile();
-        let format = |value: f64| match view {
-            View::Sensitivity => format!("{value:.2}×"),
-            View::Velocity => format!("{value:.1} counts/ms"),
-            View::Gain => format!("{value:.2}"),
+        let text = match self.probe() {
+            Some(speed) => self
+                .value_at(&profile, self.axis.get(), speed)
+                .map(|value| format!("{} at {speed:.1}", self.view.get().format(value))),
+            None if profile.speed.whole => None,
+            None => Some(match self.axis.get() {
+                Axis::X => "Vertical in gray".to_owned(),
+                Axis::Y => "Horizontal in gray".to_owned(),
+            }),
         };
-        let axes = profile.curve_axes();
-        let values: Vec<String> = axes
+        self.value.set_label(&text.unwrap_or_default());
+    }
+
+    /// Lookup points, where the graph shows them.
+    fn points(&self, profile: &Profile) -> Vec<(f64, f64)> {
+        let args = args(profile, self.axis.get());
+        if args.mode != Mode::Lookup || self.view.get() == View::Gain {
+            return Vec::new();
+        }
+        let (weight, factor) = scaling(profile, self.axis.get());
+        args.lookup_points
             .iter()
-            .filter_map(|&axis| {
-                let point = sample_curve(&profile, axis, [speed]).into_iter().next()?;
-                let text = glib::markup_escape_text(&format(view.value(&point)));
-                Some(if axes.len() == 1 {
-                    text.to_string()
-                } else {
-                    let (r, g, b) = curve_color(axis, true, (0.0, 0.0, 0.0));
-                    let hex = |c: f64| (c * 255.0).round() as u8;
-                    format!(
-                        "<span foreground=\"#{:02x}{:02x}{:02x}\" size=\"80%\" rise=\"1pt\">●</span> {text}",
-                        hex(r),
-                        hex(g),
-                        hex(b)
-                    )
-                })
+            .map(|&[speed, value]| {
+                let sensitivity = if args.gain { value / speed } else { value };
+                let shown = (1.0 + (sensitivity - 1.0) * weight) * factor;
+                (speed, if self.view.get() == View::OutputSpeed { shown * speed } else { shown })
             })
-            .collect();
-        self.value.set_markup(&values.join("    "));
-        let at = if live { "Your mouse at" } else { "At" };
-        self.detail.set_label(&format!("{at} {speed:.1} counts/ms"));
+            .collect()
     }
 
-    fn set_manual(&self, viewport: Viewport) {
-        self.manual.set(Some(viewport));
-        self.reset_zoom.set_visible(true);
-        self.redraw();
-    }
-
-    fn fit(&self) {
-        self.manual.set(None);
-        self.speed_range.set(DEFAULT_SPEED_RANGE);
-        self.reset_zoom.set_visible(false);
-        self.redraw();
+    fn point_at(&self, x: f64, y: f64) -> Option<usize> {
+        let plot = self.plot();
+        let distance = |(speed, value): (f64, f64)| (plot.x(speed) - x).hypot(plot.y(value) - y);
+        self.points(&self.profile())
+            .into_iter()
+            .map(distance)
+            .enumerate()
+            .filter(|(_, distance)| *distance <= POINT_REACH)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(index, _)| index)
     }
 
     fn plot(&self) -> Plot {
-        Plot::new(f64::from(self.area.width()), f64::from(self.area.height()), self.viewport())
+        Plot::new(&self.area, self.range())
     }
 
-    fn viewport(&self) -> Viewport {
-        if let Some(manual) = self.manual.get() {
-            return manual;
+    fn range(&self) -> Range {
+        if let Some((_, range)) = self.dragged.get() {
+            return range;
         }
-        let max_x = self.speed_range.get();
         let profile = self.profile();
-        let view = self.view.get();
-        let speeds = (0..=SAMPLES / 4).map(|i| max_x * f64::from(i) / f64::from(SAMPLES / 4));
-        let highest = profile
-            .curve_axes()
-            .iter()
-            .flat_map(|&axis| sample_curve(&profile, axis, speeds.clone()))
-            .map(|point| view.value(&point))
-            .filter(|value| value.is_finite())
-            .fold(0.0f64, f64::max);
-        let floor = if view == View::Velocity { 1.0 } else { 1.5 };
-        Viewport { x0: 0.0, x1: max_x, y0: 0.0, y1: nice_ceiling((highest * 1.1).max(floor)) }
+        let axes = profile.curve_axes();
+        let reach = axes.iter().map(|&axis| speed_reach(args(&profile, axis))).fold(0.0, f64::max);
+        let wanted = reach.max(profile.speed_min * 2.0).max(profile.speed_max * 1.25).max(self.live_range.get());
+        let speed = if wanted > DEFAULT_SPEED_RANGE { nice_ceiling(wanted) } else { DEFAULT_SPEED_RANGE };
+
+        // Below the lowest speed that counts, the sensitivity of ever slower movement has no end.
+        let slowest = profile.speed_min.min(speed);
+        let speeds = (0..=SAMPLES / 4).map(|i| slowest + (speed - slowest) * f64::from(i) / f64::from(SAMPLES / 4));
+        let (mut low, mut high): (f64, f64) = (0.0, if self.view.get() == View::OutputSpeed { 1.0 } else { 1.5 });
+        for &axis in axes {
+            for point in sample_curve(&profile, axis, speeds.clone()) {
+                let value = self.view.get().value(&point);
+                if value.is_finite() {
+                    low = low.min(value * 1.1);
+                    high = high.max(value * 1.1);
+                }
+            }
+        }
+        let step = nice_ceiling((high - low) / 5.0);
+        Range { speed, low: (low / step).floor() * step, high: (high / step).ceil() * step, step }
     }
 
     pub fn show_live_speed(self: &Rc<Self>, speed: f64) {
-        if self.manual.get().is_none() && speed * 1.15 > self.speed_range.get() {
-            self.speed_range.set(nice_ceiling(speed * 1.15));
-        }
+        self.live_range.set(self.live_range.get().max(speed * 1.1));
         let now = Instant::now();
         let mut dot = self.dot.borrow_mut();
         match dot.as_mut() {
@@ -488,135 +438,96 @@ impl Graph {
         let weak = Rc::downgrade(self);
         self.area.add_tick_callback(move |_, clock| {
             let Some(graph) = weak.upgrade() else { return glib::ControlFlow::Break };
-            let mut slot = graph.dot.borrow_mut();
-            let Some(dot) = slot.as_mut() else {
+            let rests = graph.dot.borrow_mut().as_mut().is_none_or(|dot| {
+                let frame = clock.frame_time();
+                let elapsed = dot.last_frame.map_or(0.0, |last| (frame - last) as f64 / 1e6);
+                dot.last_frame = Some(frame);
+                dot.shown += (dot.target - dot.shown) * (1.0 - (-elapsed / DOT_FOLLOW.as_secs_f64()).exp());
+                dot.last_sample.elapsed() > DOT_LINGER + DOT_FADE
+            });
+            if rests {
+                graph.dot.take();
+                graph.live_range.set(0.0);
                 graph.ticking.set(false);
-                return glib::ControlFlow::Break;
-            };
-            let frame = clock.frame_time();
-            let elapsed = dot.last_frame.map_or(0.0, |last| (frame - last) as f64 / 1e6);
-            dot.last_frame = Some(frame);
-            let follow = 1.0 - (-elapsed / DOT_FOLLOW.as_secs_f64()).exp();
-            dot.shown += (dot.target - dot.shown) * follow;
-            if dot.last_sample.elapsed() > DOT_LINGER + DOT_FADE {
-                *slot = None;
-                drop(slot);
-                graph.ticking.set(false);
-                graph.redraw();
-                return glib::ControlFlow::Break;
             }
-            drop(slot);
             graph.redraw();
-            glib::ControlFlow::Continue
+            if rests { glib::ControlFlow::Break } else { glib::ControlFlow::Continue }
         });
     }
 
-    fn dot_opacity(dot: &LiveDot) -> f64 {
-        let idle = dot.last_sample.elapsed();
-        if idle <= DOT_LINGER {
-            1.0
-        } else {
-            1.0 - ((idle - DOT_LINGER).as_secs_f64() / DOT_FADE.as_secs_f64()).min(1.0)
+    fn probe_opacity(&self) -> f64 {
+        match self.dot.borrow().as_ref() {
+            Some(dot) if self.reading.get().is_none() => {
+                let fading = dot.last_sample.elapsed().saturating_sub(DOT_LINGER);
+                1.0 - (fading.as_secs_f64() / DOT_FADE.as_secs_f64()).min(1.0)
+            }
+            _ => 1.0,
         }
     }
 
-    fn draw(&self, area: &gtk::DrawingArea, cr: &Context, width: f64, height: f64) {
-        let viewport = self.viewport();
-        let plot = Plot::new(width, height, viewport);
+    fn draw(&self, cr: &Context) {
+        let plot = self.plot();
         let profile = self.profile();
-        let view = self.view.get();
-        let foreground = rgb(&area.parent().map_or_else(|| area.color(), |parent| parent.color()));
-        let accent = rgb(&area.color());
-        let separate = profile.curve_axes().len() > 1;
-        let dimmed = area.state_flags().contains(gtk::StateFlags::INSENSITIVE);
+        let foreground = rgb(&self.card.color());
+        let color = if self.config.borrow().active { rgb(&self.area.color()) } else { GRAY };
         // The card's color in the dark and the light style.
         let surface = if adw::StyleManager::default().is_dark() { (0.21, 0.21, 0.21) } else { (1.0, 1.0, 1.0) };
-        self.draw_grid(area, cr, &plot, foreground);
+        self.draw_grid(cr, &plot, foreground);
 
+        let solid = |(r, g, b): (f64, f64, f64), opacity: f64| cr.set_source_rgba(r, g, b, opacity);
+        let disc = |x: f64, y: f64, radius: f64| {
+            cr.arc(x, y, radius, 0.0, std::f64::consts::TAU);
+            let _ = cr.fill();
+        };
         cr.save().ok();
-        cr.rectangle(plot.left, plot.top, plot.width, plot.height);
+        cr.rectangle(MARGIN_LEFT, 0.0, plot.width + MARGIN_RIGHT, plot.bottom());
         cr.clip();
-        if view != View::Velocity && viewport.y0 < 1.0 && viewport.y1 > 1.0 {
-            let (_, y) = plot.point(0.0, 1.0);
-            cr.set_source_rgba(foreground.0, foreground.1, foreground.2, 0.35);
-            cr.set_dash(&[4.0, 4.0], 0.0);
-            cr.move_to(plot.left, y.round() + 0.5);
-            cr.line_to(plot.left + plot.width, y.round() + 0.5);
-            let _ = cr.stroke();
-            cr.set_dash(&[], 0.0);
-        }
-        let speeds: Vec<f64> = (0..=SAMPLES)
-            .map(|i| viewport.x0 + (viewport.x1 - viewport.x0) * f64::from(i) / f64::from(SAMPLES))
-            .collect();
-        // The vertical curve first, so the main one stays on top.
-        for &axis in profile.curve_axes().iter().rev() {
-            let points: Vec<(f64, f64)> = sample_curve(&profile, axis, speeds.iter().copied())
-                .iter()
-                .map(|point| (point.input_speed, view.value(point)))
-                .filter(|(_, value)| value.is_finite())
-                .map(|(speed, value)| plot.point(speed, value))
-                .collect();
-            let Some(&(first_x, _)) = points.first() else { continue };
-            let (r, g, b) = if dimmed { foreground } else { curve_color(axis, separate, accent) };
-            let trace = |cr: &Context| {
-                for (index, &(x, y)) in points.iter().enumerate() {
-                    if index == 0 { cr.move_to(x, y) } else { cr.line_to(x, y) }
+        let speeds = (0..=SAMPLES).map(|i| plot.range.speed * f64::from(i) / f64::from(SAMPLES));
+        let chosen = self.axis.get();
+        let others = profile.curve_axes().iter().copied().filter(|&axis| axis != chosen);
+        for axis in others.chain([chosen]) {
+            for point in sample_curve(&profile, axis, speeds.clone()) {
+                let value = self.view.get().value(&point);
+                if value.is_finite() {
+                    cr.line_to(plot.x(point.input_speed), plot.y(value));
                 }
-            };
-            {
-                trace(cr);
-                let bottom = plot.top + plot.height;
-                cr.line_to(points[points.len() - 1].0, bottom);
-                cr.line_to(first_x, bottom);
-                cr.close_path();
-                let fill = gtk::cairo::LinearGradient::new(0.0, plot.top, 0.0, bottom);
-                fill.add_color_stop_rgba(0.0, r, g, b, if separate { 0.12 } else { 0.16 });
-                fill.add_color_stop_rgba(1.0, r, g, b, 0.0);
-                let _ = cr.set_source(&fill);
-                let _ = cr.fill();
             }
-            trace(cr);
-            cr.set_source_rgb(r, g, b);
+            if axis == chosen {
+                solid(color, 1.0)
+            } else {
+                solid(foreground, 0.35)
+            }
             cr.set_line_width(2.5);
             cr.set_line_join(gtk::cairo::LineJoin::Round);
-            cr.set_line_cap(gtk::cairo::LineCap::Round);
             let _ = cr.stroke();
         }
-        if let Some((live, speed)) = self.probe() {
-            let opacity = if live { self.dot.borrow().as_ref().map_or(1.0, Self::dot_opacity) } else { 1.0 };
-            let points: Vec<(Axis, f64)> = profile
-                .curve_axes()
-                .iter()
-                .filter_map(|&axis| Some((axis, view.value(sample_curve(&profile, axis, [speed]).first()?))))
-                .filter(|(_, value)| value.is_finite())
-                .collect();
-            if let Some(top) = points.iter().map(|(_, value)| *value).reduce(f64::max) {
-                let (x, y) = plot.point(speed, top);
-                cr.set_source_rgba(foreground.0, foreground.1, foreground.2, 0.4 * opacity);
-                cr.set_line_width(1.0);
-                cr.set_dash(&[3.0, 3.0], 0.0);
-                cr.move_to(x.round() + 0.5, plot.top + plot.height);
-                cr.line_to(x.round() + 0.5, y);
-                let _ = cr.stroke();
-                cr.set_dash(&[], 0.0);
+        if let Some(speed) = self.probe() {
+            let opacity = self.probe_opacity();
+            let x = plot.x(speed);
+            solid(foreground, 0.3 * opacity);
+            cr.set_line_width(1.0);
+            cr.move_to(x.round() + 0.5, MARGIN_TOP);
+            cr.line_to(x.round() + 0.5, plot.bottom());
+            let _ = cr.stroke();
+            if let Some(value) = self.value_at(&profile, chosen, speed) {
+                solid(surface, opacity);
+                disc(x, plot.y(value), 6.5);
+                solid(color, opacity);
+                disc(x, plot.y(value), 4.0);
             }
-            for (axis, value) in points {
-                let (r, g, b) = if dimmed { foreground } else { curve_color(axis, separate, accent) };
-                let (x, y) = plot.point(speed, value);
-                let (sr, sg, sb) = surface;
-                cr.set_source_rgba(sr, sg, sb, opacity);
-                cr.arc(x, y, 7.5, 0.0, std::f64::consts::TAU);
-                let _ = cr.fill();
-                cr.set_source_rgba(r, g, b, opacity);
-                cr.arc(x, y, 5.0, 0.0, std::f64::consts::TAU);
-                let _ = cr.fill();
-            }
+        }
+        for (speed, value) in self.points(&profile) {
+            let (x, y) = (plot.x(speed), plot.y(value));
+            solid(surface, 1.0);
+            disc(x, y, POINT_RADIUS + 2.0);
+            solid(color, 1.0);
+            disc(x, y, POINT_RADIUS);
         }
         cr.restore().ok();
     }
 
-    fn label(area: &gtk::DrawingArea, text: &str) -> gtk::pango::Layout {
-        let layout = area.create_pango_layout(Some(text));
+    fn label(&self, text: &str) -> gtk::pango::Layout {
+        let layout = self.area.create_pango_layout(Some(text));
         let attributes = gtk::pango::AttrList::new();
         attributes.insert(gtk::pango::AttrFloat::new_scale(0.82));
         attributes.insert(gtk::pango::AttrFontFeatures::new("tnum"));
@@ -624,61 +535,28 @@ impl Graph {
         layout
     }
 
-    fn draw_grid(&self, area: &gtk::DrawingArea, cr: &Context, plot: &Plot, (r, g, b): (f64, f64, f64)) {
-        let v = plot.viewport;
-        let bottom = plot.top + plot.height;
+    fn draw_grid(&self, cr: &Context, plot: &Plot, (r, g, b): (f64, f64, f64)) {
+        let Range { speed, low, high, step } = plot.range;
         cr.set_line_width(1.0);
-        let x_step = tick_step(v.x1 - v.x0);
-        for value in ticks(v.x0, v.x1) {
-            let (x, _) = plot.point(value, v.y0);
-            cr.set_source_rgba(r, g, b, 0.06);
-            cr.move_to(x.round() + 0.5, plot.top);
-            cr.line_to(x.round() + 0.5, bottom);
+        for value in ticks(low, high, step) {
+            let y = plot.y(value);
+            cr.set_source_rgba(r, g, b, if value == 0.0 { 0.25 } else { 0.08 });
+            cr.move_to(MARGIN_LEFT, y.round() + 0.5);
+            cr.line_to(MARGIN_LEFT + plot.width, y.round() + 0.5);
             let _ = cr.stroke();
-            let layout = Self::label(area, &format_tick(value, x_step));
+            let layout = self.label(&format_tick(value, step));
+            let (width, height) = layout.pixel_size();
+            cr.set_source_rgba(r, g, b, 0.55);
+            cr.move_to(MARGIN_LEFT - f64::from(width) - 8.0, y - f64::from(height) / 2.0);
+            pangocairo::functions::show_layout(cr, &layout);
+        }
+        let speed_step = nice_ceiling(speed / 5.0);
+        for value in ticks(0.0, speed, speed_step) {
+            let layout = self.label(&format_tick(value, speed_step));
             let (width, _) = layout.pixel_size();
             cr.set_source_rgba(r, g, b, 0.55);
-            cr.move_to(x - f64::from(width) / 2.0, bottom + 6.0);
+            cr.move_to(plot.x(value) - f64::from(width) / 2.0, plot.bottom() + 5.0);
             pangocairo::functions::show_layout(cr, &layout);
-        }
-        let y_step = tick_step(v.y1 - v.y0);
-        for value in ticks(v.y0, v.y1) {
-            let (_, y) = plot.point(v.x0, value);
-            cr.set_source_rgba(r, g, b, if value == 0.0 { 0.2 } else { 0.08 });
-            cr.move_to(plot.left, y.round() + 0.5);
-            cr.line_to(plot.left + plot.width, y.round() + 0.5);
-            let _ = cr.stroke();
-            let layout = Self::label(area, &format_tick(value, y_step));
-            let (width, height) = layout.pixel_size();
-            cr.set_source_rgba(r, g, b, 0.55);
-            cr.move_to(plot.left - f64::from(width) - 8.0, y - f64::from(height) / 2.0);
-            pangocairo::functions::show_layout(cr, &layout);
-        }
-        let caption = Self::label(area, "Input speed (counts/ms)");
-        let (width, _) = caption.pixel_size();
-        cr.set_source_rgba(r, g, b, 0.55);
-        cr.move_to(plot.left + (plot.width - f64::from(width)) / 2.0, bottom + 22.0);
-        pangocairo::functions::show_layout(cr, &caption);
-        if self.profile().curve_axes().len() > 1 {
-            self.draw_legend(area, cr, plot, (r, g, b));
-        }
-    }
-
-    fn draw_legend(&self, area: &gtk::DrawingArea, cr: &Context, plot: &Plot, (r, g, b): (f64, f64, f64)) {
-        let entries = [("Horizontal", HORIZONTAL_COLOR), ("Vertical", VERTICAL_COLOR)];
-        let layouts: Vec<_> = entries.iter().map(|(name, _)| Self::label(area, name)).collect();
-        let total: f64 = layouts.iter().map(|layout| 12.0 + f64::from(layout.pixel_size().0) + 14.0).sum();
-        let mut x = plot.left + plot.width - total + 4.0;
-        let y = plot.top + 8.0;
-        for ((_, color), layout) in entries.iter().zip(&layouts) {
-            let (width, height) = layout.pixel_size();
-            cr.set_source_rgb(color.0, color.1, color.2);
-            cr.arc(x + 4.0, y + f64::from(height) / 2.0, 4.0, 0.0, std::f64::consts::TAU);
-            let _ = cr.fill();
-            cr.set_source_rgba(r, g, b, 0.75);
-            cr.move_to(x + 12.0, y);
-            pangocairo::functions::show_layout(cr, layout);
-            x += 12.0 + f64::from(width) + 14.0;
         }
     }
 }

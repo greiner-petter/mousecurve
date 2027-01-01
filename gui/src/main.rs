@@ -10,10 +10,11 @@ macro_rules! weak {
 mod controls;
 mod desktop;
 mod editor;
+mod fields;
 mod graph;
-mod info;
 mod link;
 mod mice;
+mod points;
 mod window;
 
 use adw::prelude::*;
