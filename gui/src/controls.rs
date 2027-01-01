@@ -118,7 +118,7 @@ impl NumberRow {
     }
 }
 
-fn reset_button(default: &str) -> gtk::Button {
+pub fn reset_button(default: &str) -> gtk::Button {
     gtk::Button::builder()
         .icon_name("edit-undo-symbolic")
         .tooltip_text(format!("Reset to {default}"))

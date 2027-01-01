@@ -1,7 +1,7 @@
 mod profiles;
 
 use super::desktop::{self, Desktop};
-use super::editor::{Editor, SHADOW};
+use super::editor::{Editor, MORE, SHADOW};
 use super::graph::Graph;
 use super::info;
 use super::link;
@@ -201,13 +201,16 @@ impl Window {
         }
         self.graph.widget().set_margin_top(SHADOW);
         self.layouts.set_child(EDITOR, self.editor.widget());
-        self.toasts.set_child(Some(&self.layouts));
 
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&header);
-        toolbar.add_top_bar(&self.banner);
-        toolbar.set_content(Some(&self.toasts));
-        self.window.set_content(Some(&toolbar));
+        let main = adw::ToolbarView::new();
+        main.add_top_bar(&header);
+        main.add_top_bar(&self.banner);
+        main.set_content(Some(&self.layouts));
+        let pages = adw::NavigationView::new();
+        pages.add(&adw::NavigationPage::new(&main, "mousecurve"));
+        pages.add(&adw::NavigationPage::with_tag(&self.more_page(), "More Settings", MORE));
+        self.toasts.set_child(Some(&pages));
+        self.window.set_content(Some(&self.toasts));
         if super::DEVELOPMENT {
             self.window.add_css_class("devel");
         }
@@ -232,9 +235,6 @@ impl Window {
             window.graph.set_height(if narrow { NARROW_GRAPH_HEIGHT } else { WIDE_GRAPH_HEIGHT });
         }));
 
-        self.banner.connect_button_clicked(weak!(self, |window, _| {
-            window.banner_clicked();
-        }));
         let weak = Rc::downgrade(self);
         self.window.connect_close_request(move |_| {
             if let Some(window) = weak.upgrade() {
@@ -249,6 +249,25 @@ impl Window {
         });
         self.add_action("about", |window| window.show_about());
         application.set_accels_for_action("window.close", &["<Ctrl>w"]);
+    }
+
+    fn more_page(self: &Rc<Self>) -> adw::ToolbarView {
+        let banner = adw::Banner::new("");
+        for property in ["title", "button-label", "revealed"] {
+            self.banner.bind_property(property, &banner, property).sync_create().build();
+        }
+        for banner in [&self.banner, &banner] {
+            banner.connect_button_clicked(weak!(self, |window, _| {
+                window.banner_clicked();
+            }));
+        }
+        let content = scroller(self.editor.more_page(), NARROW_CONTENT);
+        self.layouts.bind_property("sensitive", &content, "sensitive").sync_create().build();
+        let page = adw::ToolbarView::new();
+        page.add_top_bar(&adw::HeaderBar::new());
+        page.add_top_bar(&banner);
+        page.set_content(Some(&content));
+        page
     }
 
     fn add_action(self: &Rc<Self>, name: &str, activate: fn(Rc<Self>)) {

@@ -74,6 +74,7 @@ pub struct Graph {
     card: gtk::Box,
     area: gtk::DrawingArea,
     value: gtk::Label,
+    caption: gtk::Label,
     config: Rc<RefCell<Config>>,
     axis: Rc<Cell<Axis>>,
     view: Cell<View>,
@@ -188,7 +189,7 @@ impl Graph {
         axis: Rc<Cell<Axis>>,
         point_moved: impl Fn(usize, f64, f64) + 'static,
     ) -> Rc<Self> {
-        let views = adw::ToggleGroup::builder().halign(gtk::Align::Start).build();
+        let views = adw::ToggleGroup::builder().halign(gtk::Align::Center).build();
         for (_, name, label, tooltip) in View::ALL {
             views.add(adw::Toggle::builder().name(name).label(label).tooltip(tooltip).build());
         }
@@ -198,27 +199,20 @@ impl Graph {
             .css_classes(["accent"])
             .build();
         area.update_property(&[gtk::accessible::Property::Label("The curve by hand speed")]);
-        let caption =
-            gtk::Label::builder().label("Hand speed, counts/ms").css_classes(["caption", "dim-label"]).build();
-        let value = gtk::Label::builder()
-            .hexpand(true)
-            .xalign(1.0)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .css_classes(["caption", "numeric"])
-            .build();
-        let footer = gtk::Box::builder().spacing(12).margin_start(MARGIN_LEFT as i32).margin_end(18).build();
-        footer.append(&caption);
-        footer.append(&value);
+        let caption = gtk::Label::builder().css_classes(["caption", "dim-label"]).build();
+        let value =
+            gtk::Label::builder().ellipsize(gtk::pango::EllipsizeMode::End).css_classes(["heading", "numeric"]).build();
         let content = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(6)
             .margin_top(12)
             .margin_bottom(12)
             .build();
-        views.set_margin_start(12);
-        content.append(&views);
+        content.append(&value);
         content.append(&area);
-        content.append(&footer);
+        content.append(&caption);
+        views.set_margin_top(6);
+        content.append(&views);
         let card = gtk::Box::builder().css_classes(["card"]).valign(gtk::Align::Start).build();
         card.append(&content);
 
@@ -226,6 +220,7 @@ impl Graph {
             card,
             area,
             value,
+            caption,
             config,
             axis,
             view: Cell::new(View::Sensitivity),
@@ -350,12 +345,13 @@ impl Graph {
             Some(speed) => self
                 .value_at(&profile, self.axis.get(), speed)
                 .map(|value| format!("{} at {speed:.1}", self.view.get().format(value))),
-            None if profile.speed.whole => None,
-            None => Some(match self.axis.get() {
-                Axis::X => "Vertical in gray".to_owned(),
-                Axis::Y => "Horizontal in gray".to_owned(),
-            }),
+            None => None,
         };
+        self.caption.set_label(match self.axis.get() {
+            _ if profile.speed.whole => "Hand speed, counts/ms",
+            Axis::X => "Hand speed, counts/ms (vertical in gray)",
+            Axis::Y => "Hand speed, counts/ms (horizontal in gray)",
+        });
         self.value.set_label(&text.unwrap_or_default());
     }
 

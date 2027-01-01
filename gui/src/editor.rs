@@ -1,3 +1,4 @@
+use super::controls::reset_button;
 use super::fields::{
     CurveField, Field, Section, cap_fields, cap_sensitivity_used, cap_speed_used, curve_fields, has_cap, sections,
     sensitivity,
@@ -34,12 +35,10 @@ const HORIZONTAL: &str = "horizontal";
 const LINKED: &str = "linked";
 const VERTICAL: &str = "vertical";
 
-const SENSITIVITY: &str = "sensitivity";
-const GAIN: &str = "gain";
+/// The name of the page with the other settings.
+pub const MORE: &str = "more";
 
-const MORE: &str = "more";
-
-/// The navigation view would cut off the shadows of cards at its edge.
+/// Scrolled windows would cut off the shadows of cards at their edge.
 pub const SHADOW: i32 = 3;
 
 /// Speeds and the sensitivity there.
@@ -179,22 +178,9 @@ fn page(children: &[&gtk::Widget]) -> gtk::Box {
     page
 }
 
-/// Each page starts at its top, wherever the one before was scrolled to.
-fn scroll_to_top(pages: &adw::NavigationView) {
-    let Some(scroller) = pages.ancestor(gtk::ScrolledWindow::static_type()).and_downcast::<gtk::ScrolledWindow>()
-    else {
-        return;
-    };
-    if let Some(top) = pages.compute_point(&scroller, &gtk::graphene::Point::zero())
-        && top.y() < 0.0
-    {
-        let scrolled = scroller.vadjustment();
-        scrolled.set_value(scrolled.value() + f64::from(top.y()));
-    }
-}
-
 pub struct Editor {
-    pages: adw::NavigationView,
+    main: gtk::Box,
+    more_page: gtk::Box,
     config: Rc<RefCell<Config>>,
     /// Which curve is shown while the directions have curves of their own.
     axis: Rc<Cell<Axis>>,
@@ -208,8 +194,8 @@ pub struct Editor {
     settings: adw::PreferencesGroup,
     curve_fields: Vec<CurveField>,
     cap: adw::ComboRow,
-    applies_to: adw::ToggleGroup,
-    gain: adw::Toggle,
+    gain: gtk::Switch,
+    gain_reset: gtk::Button,
     points: Points,
     more: adw::ActionRow,
     sections: Vec<Section>,
@@ -266,37 +252,31 @@ impl Editor {
             settings.add(&cap.field.row.row);
         }
         curve_fields.extend(cap_fields);
-        let applies_to = adw::ToggleGroup::builder().valign(gtk::Align::Center).build();
-        applies_to.add(adw::Toggle::builder().name(SENSITIVITY).label("Sensitivity").build());
-        let gain = adw::Toggle::builder().name(GAIN).label("Gain").build();
-        applies_to.add(gain.clone());
-        let applies_to_row = adw::ActionRow::builder().title("Applies to").build();
-        applies_to_row.add_suffix(&applies_to);
-        applies_to_row.add_suffix(&info::button(
-            "Whether the curve shapes sensitivity itself, or how much the pointer speeds up when your hand does. \
-             The second feels smoother.",
+        let gain = gtk::Switch::builder().valign(gtk::Align::Center).build();
+        let gain_reset = reset_button("on");
+        let target = gain.clone();
+        gain_reset.connect_clicked(move |_| target.set_active(true));
+        let gain_row = adw::ActionRow::builder().title("Gain").activatable_widget(&gain).build();
+        gain_row.add_suffix(&gain_reset);
+        gain_row.add_suffix(&gain);
+        gain_row.add_suffix(&info::button(
+            "Applies the curve to how output speed changes rather than to sensitivity directly. Gives smoother curves.",
         ));
-        settings.add(&applies_to_row);
+        settings.add(&gain_row);
 
-        let more = adw::ActionRow::builder().title("More Settings").activatable(true).build();
+        let more = adw::ActionRow::builder()
+            .title("More Settings")
+            .activatable(true)
+            .action_name("navigation.push")
+            .action_target(&MORE.to_variant())
+            .build();
         more.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
         let more_group = adw::PreferencesGroup::new();
         more_group.add(&more);
 
         let sections = sections();
-        let back = gtk::Button::builder()
-            .icon_name("go-previous-symbolic")
-            .tooltip_text("Back")
-            .action_name("navigation.pop")
-            .css_classes(["flat"])
-            .build();
-        let heading = gtk::Box::builder().spacing(6).build();
-        heading.append(&back);
-        heading.append(&gtk::Label::builder().label("More Settings").css_classes(["title-4"]).build());
-        let more_page = page(&[heading.upcast_ref()]);
-        for section in &sections {
-            more_page.append(&section.group);
-        }
+        let section_groups: Vec<&gtk::Widget> = sections.iter().map(|section| section.group.upcast_ref()).collect();
+        let more_page = page(&section_groups);
 
         let main = page(&[
             sensitivity_group.upcast_ref(),
@@ -305,12 +285,9 @@ impl Editor {
             points.group.upcast_ref(),
             more_group.upcast_ref(),
         ]);
-        let pages = adw::NavigationView::builder().vhomogeneous(false).animate_transitions(false).build();
-        pages.add(&adw::NavigationPage::new(&main, "Curve"));
-        pages.add(&adw::NavigationPage::with_tag(&more_page, "More Settings", MORE));
-
         Self {
-            pages,
+            main,
+            more_page,
             config,
             axis,
             changed,
@@ -323,8 +300,8 @@ impl Editor {
             settings,
             curve_fields,
             cap,
-            applies_to,
             gain,
+            gain_reset,
             points,
             more,
             sections,
@@ -362,8 +339,12 @@ impl Editor {
         (tiles, grid)
     }
 
-    pub fn widget(&self) -> &adw::NavigationView {
-        &self.pages
+    pub fn widget(&self) -> &gtk::Box {
+        &self.main
+    }
+
+    pub fn more_page(&self) -> &gtk::Box {
+        &self.more_page
     }
 
     fn profile(&self) -> std::cell::Ref<'_, Profile> {
@@ -402,28 +383,18 @@ impl Editor {
         });
         self.cap.connect_selected_notify(move |row| cap(row.selected()));
         let gain = self.on(|editor, gain| editor.edit_args(|args| set_gain(args, gain)));
-        self.applies_to.connect_active_name_notify(move |group| gain(group.active_name().as_deref() == Some(GAIN)));
+        self.gain.connect_active_notify(move |switch| gain(switch.is_active()));
         let axes = self.on(|editor, name: String| editor.choose_axis(&name));
         self.axes.connect_active_name_notify(move |group| {
             if let Some(name) = group.active_name() {
                 axes(name.to_string());
             }
         });
-        self.more.connect_activated(weak!(self, |editor, _| {
-            editor.pages.push_by_tag(MORE);
-        }));
-        self.pages.connect_visible_page_notify(scroll_to_top);
     }
 
     fn choose_axis(&self, name: &str) {
-        let linked = name == LINKED;
-        self.axis.set(if name == VERTICAL { Axis::Y } else { Axis::X });
-        self.edit(|profile| {
-            if !linked && profile.speed.whole && profile.accel_y == AccelArgs::default() {
-                profile.accel_y = profile.accel_x.clone();
-            }
-            profile.speed.whole = linked;
-        });
+        let from = self.axis.replace(if name == VERTICAL { Axis::Y } else { Axis::X });
+        self.edit(|profile| if name == LINKED { profile.link(from) } else { profile.unlink() });
     }
 
     fn args<'a>(&self, profile: &'a Profile) -> &'a AccelArgs {
@@ -503,8 +474,8 @@ impl Editor {
         let chosen = CAPS.iter().position(|(mode, _)| *mode == cap(args)).unwrap_or(0);
         self.cap.set_selected(chosen as u32);
         let lookup = args.mode == Mode::Lookup;
-        self.gain.set_label(Some(if lookup { "Output Speed" } else { "Gain" }));
-        self.applies_to.set_active_name(Some(if args.gain { GAIN } else { SENSITIVITY }));
+        self.gain.set_active(args.gain);
+        self.gain_reset.set_visible(!args.gain);
         self.points.group.set_visible(lookup);
         self.points.show(if lookup { &args.lookup_points } else { &[] }, args.gain);
 
