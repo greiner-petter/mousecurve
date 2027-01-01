@@ -130,7 +130,11 @@ pub fn lock(folder: &Path) -> anyhow::Result<File> {
     lock().with_context(|| format!("locking {}", folder.display()))
 }
 
-fn load_profiles(folder: &Path) -> anyhow::Result<BTreeMap<String, Profile>> {
+fn read(path: &Path) -> anyhow::Result<Option<String>> {
+    storage::read(path).with_context(|| BadFile(path.to_owned()))
+}
+
+fn load_profiles(folder: &Path) -> anyhow::Result<BTreeMap<String, anyhow::Result<Profile>>> {
     let mut profiles = BTreeMap::new();
     for file in storage::file_names(folder)? {
         let Some(name) = file.strip_suffix(".toml").filter(|name| !name.starts_with('.')) else { continue };
@@ -140,8 +144,12 @@ fn load_profiles(folder: &Path) -> anyhow::Result<BTreeMap<String, Profile>> {
             validate_profile(&profile)?;
             anyhow::Ok(profile)
         };
-        let Some(text) = storage::read(&path)? else { continue };
-        profiles.insert(name.to_owned(), parse(&text).context(BadFile(path))?);
+        let profile = match read(&path) {
+            Ok(Some(text)) => parse(&text).context(BadFile(path)),
+            Ok(None) => continue,
+            Err(error) => Err(error),
+        };
+        profiles.insert(name.to_owned(), profile);
     }
     Ok(profiles)
 }
@@ -150,9 +158,18 @@ impl Config {
     pub fn load(folder: &Path) -> anyhow::Result<Self> {
         let profiles = load_profiles(&folder.join(PROFILES))?;
         let path = folder.join(SETTINGS);
-        let text = storage::read(&path)?.unwrap_or_default();
-        let parse = || toml::from_str::<SettingsFile>(&text)?.config(profiles);
-        parse().context(BadFile(path))
+        let text = read(&path)?.unwrap_or_default();
+        let settings: SettingsFile = toml::from_str(&text).context(BadFile(path.clone()))?;
+        let mut working = BTreeMap::new();
+        let mut broken = BTreeMap::new();
+        for (name, profile) in profiles {
+            match profile {
+                Ok(profile) => drop(working.insert(name, profile)),
+                Err(error) if name == settings.profile_name() => return Err(error),
+                Err(error) => drop(broken.insert(name, format!("{:#}", error.root_cause()))),
+            }
+        }
+        settings.config(working, broken).context(BadFile(path))
     }
 
     /// What each file says, by its path in the settings folder.

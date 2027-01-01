@@ -1,5 +1,5 @@
 use crate::accel::Profile;
-use anyhow::{Context, ensure};
+use anyhow::{Context, bail, ensure};
 use std::collections::BTreeMap;
 
 pub(super) const DEFAULT_NAME: &str = "Default";
@@ -16,23 +16,28 @@ fn file_safe(name: &str) -> String {
 pub struct Profiles {
     name: String,
     all: BTreeMap<String, Profile>,
+    broken: BTreeMap<String, String>,
 }
 
 impl Default for Profiles {
     fn default() -> Self {
         let name = DEFAULT_NAME.to_owned();
-        Self { all: BTreeMap::from([(name.clone(), Profile::default())]), name }
+        Self { all: BTreeMap::from([(name.clone(), Profile::default())]), broken: BTreeMap::new(), name }
     }
 }
 
 impl Profiles {
-    pub(super) fn new(mut all: BTreeMap<String, Profile>, wanted: Option<&str>) -> anyhow::Result<Self> {
-        let name = wanted.unwrap_or(DEFAULT_NAME).to_owned();
+    pub(super) fn new(
+        mut all: BTreeMap<String, Profile>,
+        broken: BTreeMap<String, String>,
+        name: &str,
+    ) -> anyhow::Result<Self> {
+        let name = name.to_owned();
         if name == DEFAULT_NAME {
             all.entry(name.clone()).or_default();
         }
         ensure!(all.contains_key(&name), "profile = \"{name}\", but there is no such profile");
-        Ok(Self { name, all })
+        Ok(Self { name, all, broken })
     }
 
     pub fn name(&self) -> &str {
@@ -51,7 +56,25 @@ impl Profiles {
         self.all.iter().map(|(name, profile)| (name.as_str(), profile))
     }
 
+    /// Profiles whose files have a problem, and what it is.
+    pub fn broken(&self) -> impl ExactSizeIterator<Item = (&str, &str)> {
+        self.broken.iter().map(|(name, problem)| (name.as_str(), problem.as_str()))
+    }
+
+    fn taken(&self, name: &str) -> bool {
+        self.all.contains_key(name) || self.broken.contains_key(name)
+    }
+
+    pub fn ensure_free(&self, name: &str) -> anyhow::Result<()> {
+        ensure!(!self.taken(name), "there is already a profile \"{name}\"");
+        ensure!(file_safe(name) == name, "a profile can not be named \"{name}\"");
+        Ok(())
+    }
+
     pub fn select(&mut self, name: &str) -> anyhow::Result<()> {
+        if let Some(problem) = self.broken.get(name) {
+            bail!("profile \"{name}\" has a problem: {problem}");
+        }
         ensure!(self.all.contains_key(name), "there is no profile \"{name}\"");
         self.name = name.to_owned();
         Ok(())
@@ -61,7 +84,7 @@ impl Profiles {
         let wanted = file_safe(wanted);
         let mut name = wanted.clone();
         let mut number = 2;
-        while self.all.contains_key(&name) {
+        while self.taken(&name) {
             name = format!("{wanted} {number}");
             number += 1;
         }
@@ -82,8 +105,9 @@ impl Profiles {
     }
 
     pub fn rename(&mut self, from: &str, to: &str) -> anyhow::Result<()> {
-        ensure!(from == to || !self.all.contains_key(to), "there is already a profile \"{to}\"");
-        ensure!(file_safe(to) == to, "a profile can not be named \"{to}\"");
+        if from != to {
+            self.ensure_free(to)?;
+        }
         let profile = self.all.remove(from).with_context(|| format!("there is no profile \"{from}\""))?;
         self.all.insert(to.to_owned(), profile);
         if self.name == from {

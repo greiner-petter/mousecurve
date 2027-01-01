@@ -307,14 +307,22 @@ impl SettingsFile {
         }
     }
 
-    pub fn config(&self, profiles: BTreeMap<String, Profile>) -> anyhow::Result<Config> {
+    pub fn profile_name(&self) -> &str {
+        self.profile.as_deref().unwrap_or(DEFAULT_NAME)
+    }
+
+    pub fn config(
+        &self,
+        profiles: BTreeMap<String, Profile>,
+        broken: BTreeMap<String, String>,
+    ) -> anyhow::Result<Config> {
         if self.version > VERSION {
             bail!("the file is version {}, from a newer mousecurve that reads up to version {VERSION}", self.version);
         }
         if self.version != VERSION {
             bail!("there is no version {}; this mousecurve reads version {VERSION}", self.version);
         }
-        let profiles = Profiles::new(profiles, self.profile.as_deref())?;
+        let profiles = Profiles::new(profiles, broken, self.profile_name())?;
         let mice = self
             .mice
             .iter()

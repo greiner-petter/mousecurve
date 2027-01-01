@@ -76,8 +76,17 @@ pub fn sample_curve(profile: &Profile, axis: Axis, speeds: impl IntoIterator<Ite
         Axis::Y => (profile.range_weights.y, profile.yx_ratio),
     };
     let output_factor = profile.sensitivity * axis_ratio;
-    let sensitivity = |speed: f64| curve.weighted_sensitivity(speed, range_weight) * output_factor;
-    let output_speed = |speed: f64| sensitivity(speed) * speed;
+    let highest = if profile.speed_max > 0.0 { profile.speed_max } else { f64::INFINITY };
+    let limited = |speed: f64| speed.max(profile.speed_min).min(highest);
+    let output_speed =
+        |speed: f64| curve.weighted_sensitivity(limited(speed), range_weight) * output_factor * limited(speed);
+    let sensitivity = |speed: f64| {
+        if limited(speed) == speed {
+            curve.weighted_sensitivity(speed, range_weight) * output_factor
+        } else {
+            output_speed(speed) / speed
+        }
+    };
     speeds
         .into_iter()
         .map(|speed| {

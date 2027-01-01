@@ -135,10 +135,10 @@ fn a_general_problem_is_one_notice_until_it_is_gone() {
 fn a_problem_is_told_in_a_few_words() {
     let folder = tempfile::tempdir().unwrap();
     fs::create_dir(folder.path().join("profiles")).unwrap();
-    fs::write(folder.path().join("profiles/Gaming.toml"), "[accel_x]\n").unwrap();
+    fs::write(folder.path().join("profiles/Default.toml"), "[accel_x]\n").unwrap();
     let broken = Status::new(Config::load(folder.path()), vec![mouse(1, None)], applied(false), true);
     assert!(broken.problem.as_ref().unwrap().contains("unknown field `accel_x`"));
-    assert_eq!(shown(&mut Notices::default(), &broken), ["mousecurve: Mistake in Gaming.toml"]);
+    assert_eq!(shown(&mut Notices::default(), &broken), ["mousecurve: Mistake in Default.toml"]);
 }
 
 #[test]

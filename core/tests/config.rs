@@ -145,13 +145,38 @@ fn problems_name_their_file_and_setting() {
         "Default.toml: curve: power must be greater than 1"
     );
     assert_eq!(
-        reason(&[("profiles/Other.toml", "sensitivity = inf\n")]),
+        reason(&[("config.toml", "profile = \"Other\"\n"), ("profiles/Other.toml", "sensitivity = inf\n")]),
         "Other.toml: sensitivity must be a finite number"
     );
     assert_eq!(
         reason(&[("config.toml", "profile = \"B\"\n"), ("profiles/A.toml", "")]),
         "config.toml: profile = \"B\", but there is no such profile"
     );
+}
+
+#[test]
+fn a_file_that_is_no_text_is_named() {
+    let (_directory, folder) = scratch();
+    put(&folder, &[(DEFAULT, "")]);
+    fs::write(folder.join(DEFAULT), [0xff, 0xfe]).unwrap();
+    let error = Config::load(&folder).unwrap_err();
+    assert_eq!(error.downcast_ref::<BadFile>().unwrap().0, folder.join(DEFAULT));
+}
+
+#[test]
+fn a_broken_profile_matters_only_in_use() {
+    let (_directory, folder) = scratch();
+    put(&folder, &[("profiles/Broken.toml", "sensitivity = inf\n")]);
+    let before = Config::load(&folder).unwrap();
+    let broken: Vec<_> = before.profiles.broken().collect();
+    assert_eq!(broken, [("Broken", "sensitivity must be a finite number")]);
+
+    let mut config = before.clone();
+    assert!(config.profiles.select("Broken").is_err());
+    assert!(config.profiles.rename("Default", "Broken").is_err());
+    assert_eq!(config.profiles.add("Broken", Profile::default()), "Broken 2");
+    config.save(&folder, &before).unwrap();
+    assert_eq!(fs::read_to_string(folder.join("profiles/Broken.toml")).unwrap(), "sensitivity = inf\n");
 }
 
 #[test]

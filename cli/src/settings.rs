@@ -82,6 +82,9 @@ pub fn list_profiles() -> anyhow::Result<()> {
     for (name, _) in config.profiles.iter() {
         println!("{} {name}", if name == config.profiles.name() { "*" } else { " " });
     }
+    for (name, problem) in config.profiles.broken() {
+        eprintln!("warning: profile \"{name}\" has a problem: {problem}");
+    }
     Ok(())
 }
 

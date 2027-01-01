@@ -205,3 +205,13 @@ fn synchronous_gain_has_no_visible_steps() {
     let largest_kink = gains.windows(3).map(|w| (w[2] - 2.0 * w[1] + w[0]).abs()).fold(0.0, f64::max);
     assert!(largest_kink < 1e-3, "gain kinks by {largest_kink}");
 }
+
+#[test]
+fn speed_limits_change_how_fast_movement_counts() {
+    let profile = Profile { speed_min: 2.0, speed_max: 10.0, sensitivity: 1.5, ..Profile::default() };
+    let points = sample_curve(&profile, Axis::X, [1.0, 5.0, 20.0]);
+    let outputs: Vec<f64> = points.iter().map(|point| point.output_speed).collect();
+    let sensitivities: Vec<f64> = points.iter().map(|point| point.sensitivity).collect();
+    assert_eq!(outputs, [3.0, 7.5, 15.0]);
+    assert_eq!(sensitivities, [3.0, 1.5, 0.75]);
+}
