@@ -1,3 +1,5 @@
+mod profiles;
+
 use super::desktop::{self, Desktop};
 use super::editor::{Editor, SHADOW};
 use super::graph::Graph;
@@ -5,7 +7,7 @@ use super::link;
 use super::mice::Mice;
 use adw::prelude::*;
 use gtk::{gio, glib};
-use mousecurve_core::accel::{Axis, Profile};
+use mousecurve_core::accel::Axis;
 use mousecurve_core::config::{self, BadFile, Config, Profiles, validate_profile};
 use mousecurve_core::engine;
 use mousecurve_core::status::Status;
@@ -32,8 +34,6 @@ enum BannerAction {
     ShowFileProblem,
 }
 
-const EDITING_ACTIONS: [&str; 2] = ["reset-profile", "import"];
-
 #[derive(Clone)]
 struct FileProblem {
     /// None if no single file is at fault.
@@ -58,6 +58,7 @@ pub struct Window {
     desktop: Desktop,
     desktop_accelerates: Cell<bool>,
     kernel_driver: Cell<Option<&'static str>>,
+    profile_button: gtk::MenuButton,
     switch: gtk::Switch,
     switch_label: gtk::Label,
     layouts: adw::MultiLayoutView,
@@ -110,6 +111,12 @@ impl Window {
                 banner: adw::Banner::new(""),
                 banner_action: Cell::new(BannerAction::None),
                 folder,
+                profile_button: gtk::MenuButton::builder()
+                    .tooltip_text("Profiles")
+                    .always_show_arrow(true)
+                    .can_shrink(true)
+                    .css_classes(["flat"])
+                    .build(),
                 switch: gtk::Switch::new(),
                 switch_label: gtk::Label::new(None),
                 layouts: adw::MultiLayoutView::new(),
@@ -152,12 +159,9 @@ impl Window {
     }
 
     fn build(self: &Rc<Self>, application: &adw::Application) {
-        let app = gio::Menu::new();
-        app.append(Some("_Import Settings…"), Some("win.import"));
-        app.append(Some("_About mousecurve"), Some("win.about"));
         let primary = gio::Menu::new();
-        primary.append(Some("_Reset to Defaults"), Some("win.reset-profile"));
-        primary.append_section(None, &app);
+        primary.append(Some("_Import Settings…"), Some("win.import"));
+        primary.append(Some("_About mousecurve"), Some("win.about"));
         let primary_button = gtk::MenuButton::builder()
             .icon_name("open-menu-symbolic")
             .tooltip_text("Main Menu")
@@ -176,6 +180,7 @@ impl Window {
 
         let header = adw::HeaderBar::new();
         header.pack_start(&switch);
+        header.set_title_widget(Some(&self.profile_button));
         header.pack_end(&primary_button);
 
         self.layouts.add_layout(wide_layout());
@@ -221,7 +226,7 @@ impl Window {
             glib::Propagation::Proceed
         });
 
-        self.add_action("reset-profile", |window| window.reset_profile());
+        self.add_profile_actions();
         self.add_action("import", |window| {
             glib::spawn_future_local(async move { window.import().await });
         });
@@ -247,6 +252,7 @@ impl Window {
 
     fn profile_edited(self: &Rc<Self>) {
         self.graph.redraw();
+        self.update_profile_actions();
         let problem = validate_profile(self.config.borrow().profiles.current()).err().map(|error| error.to_string());
         if *self.curve_problem.borrow() != problem.clone().unwrap_or_default() {
             *self.curve_problem.borrow_mut() = problem.clone().unwrap_or_default();
@@ -328,6 +334,7 @@ impl Window {
         let readable = self.file_problem.borrow().is_none();
         self.switch.set_active(active);
         self.switch.set_sensitive(readable);
+        self.profile_button.set_sensitive(readable);
         self.switch_label.set_label(if active { "On" } else { "Off" });
         self.layouts.set_sensitive(readable);
         self.graph.redraw();
@@ -335,22 +342,11 @@ impl Window {
 
     fn show_curve(&self) {
         self.show_active();
+        self.show_profiles();
         self.editor.refresh();
         self.curve_problem.borrow_mut().clear();
         self.update_banner();
         self.graph.redraw();
-    }
-
-    fn reset_profile(self: Rc<Self>) {
-        let mut profiles = self.config.borrow().profiles.clone();
-        if *profiles.current() == Profile::default() {
-            self.toast("Already at the defaults");
-            return;
-        }
-        *profiles.current_mut() = Profile::default();
-        let before = self.config.borrow().profiles.clone();
-        self.replace_profiles(profiles);
-        self.toast_with_undo("Reset to the defaults", move |window| window.replace_profiles(before.clone()));
     }
 
     fn toast_with_undo(self: &Rc<Self>, message: &str, undo: impl Fn(&Rc<Self>) + 'static) {
@@ -364,6 +360,7 @@ impl Window {
 
     fn replace_profiles(self: &Rc<Self>, profiles: Profiles) {
         self.config.borrow_mut().profiles = profiles;
+        self.show_profiles();
         self.editor.refresh();
         self.profile_edited();
     }
@@ -393,10 +390,8 @@ impl Window {
         if let Some(dialog) = dialog {
             dialog.force_close();
         }
-        for name in EDITING_ACTIONS {
-            if let Some(action) = self.window.lookup_action(name).and_downcast::<gio::SimpleAction>() {
-                action.set_enabled(readable);
-            }
+        if let Some(import) = self.window.lookup_action("import").and_downcast::<gio::SimpleAction>() {
+            import.set_enabled(readable);
         }
         self.show_active();
         self.update_banner();
@@ -425,7 +420,8 @@ impl Window {
             return;
         }
         // The files hold only the chosen curves' settings; comparing them keeps the others this session set.
-        if config.files().ok() != self.saved.borrow().files().ok() {
+        let saved = self.saved.borrow().clone();
+        if config.files().ok() != saved.files().ok() || !config.profiles.broken().eq(saved.profiles.broken()) {
             self.use_loaded(config);
         }
     }
@@ -440,20 +436,6 @@ impl Window {
 
     fn show_file_problem(self: &Rc<Self>) {
         let Some(FileProblem { file, details }) = self.file_problem.borrow().clone() else { return };
-        let details = gtk::Label::builder()
-            .label(&details)
-            .wrap(true)
-            .wrap_mode(gtk::pango::WrapMode::WordChar)
-            .xalign(0.0)
-            .selectable(true)
-            .margin_top(12)
-            .margin_bottom(12)
-            .margin_start(12)
-            .margin_end(12)
-            .css_classes(["monospace"])
-            .build();
-        let card = gtk::Box::builder().css_classes(["card"]).build();
-        card.append(&details);
         let body = match &file {
             Some(file) => format!(
                 "Until {} is fixed, mousecurve shows the defaults and saves nothing. Start Over sets the file aside \
@@ -466,7 +448,7 @@ impl Window {
         let dialog = adw::AlertDialog::builder()
             .heading("Settings File Problem")
             .body(body)
-            .extra_child(&card)
+            .extra_child(&problem_card(&details))
             .close_response("close")
             .build();
         dialog.add_response("close", "_Close");
@@ -690,6 +672,24 @@ fn narrow_layout() -> adw::Layout {
     let layout = adw::Layout::new(&scroller(&column(&[GRAPH, EDITOR, MICE]), NARROW_CONTENT));
     layout.set_name(Some(NARROW));
     layout
+}
+
+fn problem_card(details: &str) -> gtk::Box {
+    let details = gtk::Label::builder()
+        .label(details)
+        .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .xalign(0.0)
+        .hexpand(true)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .css_classes(["monospace"])
+        .build();
+    let card = gtk::Box::builder().css_classes(["card"]).build();
+    card.append(&details);
+    card
 }
 
 fn plain_toast(message: &str) -> adw::Toast {

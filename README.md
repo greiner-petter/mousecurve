@@ -120,7 +120,7 @@ type = "synchronous"
 sync_speed = 8.0
 ```
 
-To share a profile, send its file. To add one, put its file into `profiles`, then switch to it with `mousecurvectl profile Gaming`. One profile is in use for all mice, `Default` unless you choose another.
+To share a profile, send its file. To add one, put its file into `profiles`, then switch to it from the title bar of the app or with `mousecurvectl profile Gaming`. One profile is in use for all mice, `Default` unless you choose another.
 
 A misspelled or unknown setting is an error that names the file and line, rather than being ignored. `mousecurvectl status` shows it, and so does the app.
 
