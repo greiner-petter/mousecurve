@@ -29,7 +29,8 @@ const EDITING_ACTIONS: [&str; 4] = ["reset-profile", "devices", "import-rawaccel
 
 #[derive(Clone)]
 struct FileProblem {
-    file: PathBuf,
+    /// None if no single file is at fault.
+    file: Option<PathBuf>,
     details: String,
 }
 
@@ -60,7 +61,7 @@ impl Window {
     pub fn new(application: &adw::Application, folder: PathBuf, loaded: anyhow::Result<Config>) -> Rc<Self> {
         let (config, file_problem) = match loaded {
             Ok(config) => (config, None),
-            Err(error) => (Config::default(), Some(file_problem(&folder, &error))),
+            Err(error) => (Config::default(), Some(file_problem(&error))),
         };
         let saved = RefCell::new(config.clone());
         let config = Rc::new(RefCell::new(config));
@@ -218,7 +219,7 @@ impl Window {
     }
 
     fn toast(&self, message: &str) {
-        self.toasts.add_toast(adw::Toast::new(message));
+        self.toasts.add_toast(plain_toast(message));
     }
 
     fn report(&self, error: &anyhow::Error) {
@@ -326,15 +327,16 @@ impl Window {
             return;
         }
         *profiles.current_mut() = Profile::default();
-        self.replace_with_undo(profiles, "Reset to the defaults");
-    }
-
-    fn replace_with_undo(self: &Rc<Self>, profiles: Profiles, message: &str) {
         let before = self.config.borrow().profiles.clone();
         self.replace_profiles(profiles);
-        let toast = adw::Toast::builder().title(message).button_label("_Undo").build();
+        self.toast_with_undo("Reset to the defaults", move |window| window.replace_profiles(before.clone()));
+    }
+
+    fn toast_with_undo(self: &Rc<Self>, message: &str, undo: impl Fn(&Rc<Self>) + 'static) {
+        let toast = plain_toast(message);
+        toast.set_button_label(Some("_Undo"));
         toast.connect_button_clicked(weak!(self, |window, _| {
-            window.replace_profiles(before.clone());
+            undo(&window);
         }));
         self.toasts.add_toast(toast);
     }
@@ -384,7 +386,7 @@ impl Window {
             Ok(config) => config,
             Err(error) => {
                 if self.pending_save.borrow().is_none() {
-                    self.set_file_problem(Some(file_problem(&self.folder, &error)));
+                    self.set_file_problem(Some(file_problem(&error)));
                 }
                 return;
             }
@@ -430,30 +432,36 @@ impl Window {
             .build();
         let card = gtk::Box::builder().css_classes(["card"]).build();
         card.append(&details);
-        let backup = backup_path(&file);
-        let dialog = adw::AlertDialog::builder()
-            .heading("Settings File Problem")
-            .body(format!(
+        let body = match &file {
+            Some(file) => format!(
                 "Until {} is fixed, mousecurve shows the defaults and saves nothing. Start Over sets the file aside \
                  as {}.",
-                home_relative(&file),
-                backup.file_name().unwrap_or_default().to_string_lossy()
-            ))
+                home_relative(file),
+                backup_path(file).file_name().unwrap_or_default().to_string_lossy()
+            ),
+            None => "Until this is fixed, mousecurve shows the defaults and saves nothing.".to_owned(),
+        };
+        let dialog = adw::AlertDialog::builder()
+            .heading("Settings File Problem")
+            .body(body)
             .extra_child(&card)
             .close_response("close")
             .build();
-        dialog.add_responses(&[("close", "_Close"), ("open", "_Open File"), ("start-over", "_Start Over")]);
-        dialog.set_response_appearance("start-over", adw::ResponseAppearance::Destructive);
-        dialog.connect_response(
-            None,
-            weak!(self, |window, _, response| {
-                match response {
-                    "open" => window.open_file(&file),
-                    "start-over" => window.start_over(&file),
-                    _ => {}
-                }
-            }),
-        );
+        dialog.add_response("close", "_Close");
+        if let Some(file) = file {
+            dialog.add_responses(&[("open", "_Open File"), ("start-over", "_Start Over")]);
+            dialog.set_response_appearance("start-over", adw::ResponseAppearance::Destructive);
+            dialog.connect_response(
+                None,
+                weak!(self, |window, _, response| {
+                    match response {
+                        "open" => window.open_file(&file),
+                        "start-over" => window.start_over(&file),
+                        _ => {}
+                    }
+                }),
+            );
+        }
         dialog.connect_closed(weak!(self, |window, _| {
             window.problem_dialog.take();
         }));
@@ -466,7 +474,7 @@ impl Window {
         let toasts = self.toasts.clone();
         launcher.launch(Some(&self.window), gio::Cancellable::NONE, move |result| {
             if let Err(error) = result {
-                toasts.add_toast(adw::Toast::new(&format!("Could not open the file: {error}")));
+                toasts.add_toast(plain_toast(&format!("Could not open the file: {error}")));
             }
         });
     }
@@ -476,7 +484,7 @@ impl Window {
         match std::fs::rename(file, backup_path(file)).and_then(|()| std::fs::write(file, "")) {
             Ok(()) => match Config::load(&self.folder) {
                 Ok(config) => self.use_loaded(config),
-                Err(error) => self.set_file_problem(Some(file_problem(&self.folder, &error))),
+                Err(error) => self.set_file_problem(Some(file_problem(&error))),
             },
             Err(error) => self.toast(&format!("Could not set the file aside: {error}")),
         }
@@ -506,12 +514,13 @@ impl Window {
                 BannerAction::ShowFileProblem,
             );
         }
+        if !self.curve_problem.borrow().is_empty() {
+            return plain(format!("The curve is not saved: {}", self.curve_problem.borrow()));
+        }
         if let Some(problem) = self.status.borrow().as_ref().and_then(|status| status.problem.clone()) {
             return plain(problem);
         }
-        if !self.curve_problem.borrow().is_empty() {
-            plain(format!("The curve is not saved: {}", self.curve_problem.borrow()))
-        } else if !self.apply_problem.borrow().is_empty() {
+        if !self.apply_problem.borrow().is_empty() {
             plain(format!("Changes are not applied: {}", self.apply_problem.borrow()))
         } else if let Some(driver) = self.kernel_driver.get() {
             plain(format!("The {driver} kernel driver also accelerates the mouse, which distorts your curve"))
@@ -595,16 +604,30 @@ impl Window {
             Ok(summary) => summary,
             Err(error) => return self.report(&error.context("Could not import")),
         };
-        if imported.mice != self.config.borrow().mice {
-            self.config.borrow_mut().mice = imported.mice;
-            self.write();
-        }
+        let before = self.savable();
+        self.replace_settings(&imported);
+        let undo = move |window: &Rc<Self>| window.replace_settings(&before);
         let names: Vec<String> = summary.profiles.iter().map(|name| format!("“{name}”")).collect();
-        let mut message = format!("Imported {}", names.join(", "));
-        if !summary.left_out.is_empty() {
-            message += &format!(" without {}", summary.left_out.join(", "));
+        let message = format!("Imported {}", names.join(", "));
+        if summary.left_out.is_empty() {
+            self.toast_with_undo(&message, undo);
+            return;
         }
-        self.replace_with_undo(imported.profiles, &message);
+        let dialog = adw::AlertDialog::builder()
+            .heading("Imported in Part")
+            .body(format!("{message}, but without {}.", summary.left_out.join(", ")))
+            .close_response("keep")
+            .default_response("keep")
+            .build();
+        dialog.add_responses(&[("undo", "_Undo Import"), ("keep", "_Keep")]);
+        if dialog.choose_future(Some(&self.window)).await == "undo" {
+            undo(&self);
+        }
+    }
+
+    fn replace_settings(self: &Rc<Self>, config: &Config) {
+        self.config.borrow_mut().mice = config.mice.clone();
+        self.replace_profiles(config.profiles.clone());
     }
 
     fn show_about(self: Rc<Self>) {
@@ -619,18 +642,26 @@ impl Window {
     }
 }
 
+fn plain_toast(message: &str) -> adw::Toast {
+    adw::Toast::builder().title(message).use_markup(false).build()
+}
+
 /// The cause alone; the dialog already names the file.
-fn file_problem(folder: &Path, error: &anyhow::Error) -> FileProblem {
-    let file = error.downcast_ref::<BadFile>().map_or_else(|| folder.join("config.toml"), |BadFile(file)| file.clone());
+fn file_problem(error: &anyhow::Error) -> FileProblem {
+    let file = error.downcast_ref::<BadFile>().map(|BadFile(file)| file.clone());
     let causes: Vec<String> = error.chain().skip(1).map(ToString::to_string).collect();
     let details = if causes.is_empty() { error.to_string() } else { causes.join(": ") };
     FileProblem { file, details }
 }
 
 fn backup_path(path: &Path) -> PathBuf {
-    let mut name = path.file_name().unwrap_or_default().to_owned();
-    name.push(".bak");
-    path.with_file_name(name)
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    let numbered = (2..).map(|number| format!("{name}.bak{number}"));
+    std::iter::once(format!("{name}.bak"))
+        .chain(numbered)
+        .map(|name| path.with_file_name(name))
+        .find(|path| !path.exists())
+        .expect("the numbers do not run out")
 }
 
 fn home_relative(path: &Path) -> String {
